@@ -50,6 +50,13 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
     static final String ACTION_REFRESH = "com.carmaps.action.REFRESH";
     static final String ACTION_RESET_POSITION = "com.carmaps.action.RESET_POSITION";
     static final String ACTION_HUD_TEST = "com.carmaps.action.HUD_TEST";
+    /** A destination from another app, see {@link NavigateActivity}. */
+    static final String ACTION_NAVIGATE = "com.carmaps.action.NAVIGATE";
+    static final String EXTRA_QUERY = "query";
+    static final String EXTRA_LAT = "lat";
+    static final String EXTRA_LNG = "lng";
+    static final String EXTRA_LABEL = "label";
+    static final String EXTRA_START = "start";
 
     private static final String CHANNEL = "map";
     private static final int NOTIFICATION_ID = 7;
@@ -122,6 +129,12 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
     private boolean navigating;
     private int routeSeq;
     private boolean routePending;
+    /** A route was asked for before the car had a position: ask again on the first fix. */
+    private boolean routeOnFix;
+    /** Another app asked for guidance: start it as soon as the route arrives. */
+    private boolean startWhenRouted;
+    /** Bumped for each destination handed over, so a slow search can't override a newer one. */
+    private int linkSeq;
     private long lastRouteRequest;
     private int offRouteCount;
     /** The usual way being followed (the rest of it, as of the last route), or null. */
@@ -200,6 +213,7 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
             speaker.release();
             speaker = null;
         }
+        if (ACTION_NAVIGATE.equals(action)) navigateTo(intent);
         return START_STICKY;
     }
 
@@ -346,6 +360,11 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
         }
         window.setCar(lat, lng, bearing);
         checkIncidents(l);
+        if (routeOnFix && dest != null && !navigating && !routePending) {
+            routeOnFix = false;
+            window.showMessage("Finding a route…", dest.name);
+            requestRoute(false);
+        }
     }
 
     /** Dark or light map, by the setting: fixed, by the sun where the car is, or by the car's own theme. */
@@ -480,6 +499,8 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
     @Override
     public void pick(Router.Dest place) {
         if (navigating) endNav();
+        linkSeq++;
+        startWhenRouted = false;
         dest = place;
         route = null;
         routes = new ArrayList<>();
@@ -494,11 +515,53 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
         if (navigating) return;
         routeSeq++;
         routePending = false;
+        routeOnFix = false;
+        startWhenRouted = false;
+        linkSeq++;
         dest = null;
         route = null;
         routes = new ArrayList<>();
         window.clearRoute();
         window.hideBar();
+    }
+
+    /** A destination from another app: find it, show the routes, and start guidance if asked to. */
+    private void navigateTo(Intent intent) {
+        window.expand();
+        final boolean start = intent.getBooleanExtra(EXTRA_START, false);
+        final String query = intent.getStringExtra(EXTRA_QUERY);
+        if (query == null) {
+            double lat = intent.getDoubleExtra(EXTRA_LAT, 0), lng = intent.getDoubleExtra(EXTRA_LNG, 0);
+            String label = intent.getStringExtra(EXTRA_LABEL);
+            String name = label == null || label.isEmpty()
+                    ? String.format(Locale.US, "%.5f, %.5f", lat, lng) : label;
+            pick(new Router.Dest(name, "", lat, lng));
+            startWhenRouted = start;
+            return;
+        }
+        final int seq = ++linkSeq;
+        final Location near = last;
+        final String key = prefs.tomtomKey();
+        window.showMessage("Searching…", query);
+        io.execute(() -> {
+            try {
+                List<Router.Dest> found = Router.search(query, near, key);
+                main.post(() -> {
+                    if (seq != linkSeq) return;
+                    if (found.isEmpty()) {
+                        window.showMessage("Couldn't find that place", query);
+                        return;
+                    }
+                    pick(found.get(0));
+                    startWhenRouted = start;
+                });
+            } catch (Exception e) {
+                Log.w(TAG, "Search for a handed-over destination failed", e);
+                main.post(() -> {
+                    if (seq == linkSeq) window.showMessage("Couldn't search for " + query, friendly(e));
+                });
+            }
+        });
     }
 
     @Override
@@ -663,6 +726,7 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
         final Location from = last;
         if (to == null) return;
         if (from == null) {
+            routeOnFix = true;
             window.showOffer("Waiting for GPS", hasLocationPermission()
                     ? "Tap Start once the car has a position." : "Allow location in the Car Maps app first.");
             return;
@@ -716,6 +780,7 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
                 main.post(() -> {
                     if (seq != routeSeq) return;
                     routePending = false;
+                    startWhenRouted = false;
                     // While driving, keep following the route we have; only a first request reports the failure.
                     if (!navigating) window.showOffer("Couldn't get a route", friendly(e) + " Tap Start to try again.");
                 });
@@ -734,6 +799,10 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
             routes = all;
             window.showRoutes(all, chosen, true);
             offer();
+            if (startWhenRouted) {
+                startWhenRouted = false;
+                startNav();
+            }
             return;
         }
         if (found.usual != null) usualWay = found.usual;

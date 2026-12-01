@@ -10,8 +10,8 @@ android {
         applicationId = "com.carmaps"
         minSdk = 28
         targetSdk = 34
-        versionCode = 26
-        versionName = "2.22"
+        versionCode = 27
+        versionName = "2.23"
     }
 
     buildTypes {
@@ -30,4 +30,8 @@ android {
     lint {
         abortOnError = false
     }
+}
+
+dependencies {
+    testImplementation("junit:junit:4.13.2")
 }

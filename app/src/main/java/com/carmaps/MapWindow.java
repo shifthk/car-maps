@@ -898,6 +898,11 @@ final class MapWindow implements TileMap.Listener {
         update();
     }
 
+    /** Shows the map if it was hidden behind the round button. */
+    void expand() {
+        if (collapsed) toggle();
+    }
+
     /** First time: the right-hand side of the screen. */
     private void place() {
         int[] saved = prefs.window();
