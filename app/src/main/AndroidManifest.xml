@@ -18,6 +18,8 @@
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
+        <!-- Claude Drive, to share its Spotify sign-in. -->
+        <package android:name="dev.claudedrive" />
     </queries>
 
     <application
@@ -62,6 +64,12 @@
         <activity
             android:name=".SpotifyLoginActivity"
             android:exported="false" />
+
+        <!-- Lends the Spotify sign-in to Claude Drive; checks the caller is signed with the same key. -->
+        <provider
+            android:name=".SpotifyShareProvider"
+            android:authorities="com.carmaps.spotify"
+            android:exported="true" />
 
         <service
             android:name=".MapService"

@@ -447,11 +447,16 @@ public class MainActivity extends Activity {
     private void buildSpotify() {
         newPage("Spotify");
         pageNote("Shows what's playing on your Spotify account, on any device, on the HUD while no route is "
-                + "being followed (choose Now playing on Spotify in the Head-up display tab).");
+                + "being followed (choose Now playing on Spotify in the Head-up display tab). Car Maps and "
+                + "Claude Drive share one Spotify sign-in: sign in to either app and the other uses it.");
 
         section("Account");
         statusRow("Status", this::spotifyStatus, s -> s.equals("not set up") || s.equals("Signed out") ? OFF
                 : s.contains("signed in") || s.contains("Playing") || s.contains("playing") ? GOOD : WARN);
+        if (Spotify.oldSignIn(prefs)) {
+            rowNote("You signed in before Car Maps 2.24, so Claude Drive can only see what's playing with "
+                    + "this sign-in. Sign in again to let Claude Drive control your music too.");
+        }
         EditText spotifyBox = field("Spotify Client ID", prefs.spotifyClientId());
         padded(button("Save the Client ID and sign in", true, v -> {
             String id = spotifyBox.getText().toString().trim();
@@ -550,7 +555,9 @@ public class MainActivity extends Activity {
     }
 
     private String spotifyStatus() {
-        return Spotify.status.isEmpty() ? (Spotify.signedIn(prefs) ? "signed in" : "not set up") : Spotify.status;
+        if (!Spotify.status.isEmpty()) return Spotify.status;
+        if (Spotify.signedIn(prefs)) return "signed in";
+        return Spotify.claudeDriveSignedIn(this) ? "signed in through Claude Drive" : "not set up";
     }
 
     private String trafficStatus() {

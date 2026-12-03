@@ -10,8 +10,8 @@ android {
         applicationId = "com.carmaps"
         minSdk = 28
         targetSdk = 34
-        versionCode = 27
-        versionName = "2.23"
+        versionCode = 28
+        versionName = "2.24"
     }
 
     buildTypes {

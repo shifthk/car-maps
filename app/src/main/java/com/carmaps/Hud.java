@@ -89,7 +89,7 @@ final class Hud {
             final java.util.concurrent.ExecutorService pool = net;
             if (pool == null) return;
             pool.execute(() -> {
-                Spotify.Track t = Spotify.nowPlaying(prefs);
+                Spotify.Track t = Spotify.nowPlaying(context, prefs);
                 android.graphics.Bitmap pic = null;
                 String want = t == null ? null : t.artUrl;
                 boolean newArt = want != null && !want.equals(artFor);

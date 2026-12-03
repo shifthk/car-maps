@@ -34,7 +34,7 @@ An OpenStreetMap map in a floating window for an Android car screen (built for t
 | `Nav` | Follows the route by GPS: snaps the position to the route line, finds the next turn, notices when the car leaves the route. |
 | `Hud` | Finds the HUD display and draws on it. |
 | `HudLayoutView` | The drag-to-place picture of the HUD in settings. |
-| `Spotify`, `SpotifyLoginActivity` | Signing in to Spotify (PKCE, loopback redirect) and reading what's playing. |
+| `Spotify`, `SpotifyLoginActivity`, `SpotifyShareProvider` | Signing in to Spotify (PKCE, loopback redirect), reading what's playing, and sharing one sign-in with Claude Drive (either app lends a short-lived token to the other, only if both are signed with the same key). |
 | `UsualRoutes` | Remembers the way the car went on each route followed to the end, and gives it back for the router to follow next time. |
 | `MapWindow` | The floating window: search box, results, map, and the bar under it. |
 | `MapService` | Foreground service tying these together. |

@@ -267,6 +267,10 @@ final class Prefs {
     String spotifyVerifier() { return p.getString("spotifyVerifier", ""); }
     void setSpotifyVerifier(String v) { p.edit().putString("spotifyVerifier", v).apply(); }
 
+    /** What the sign-in may do, as Spotify reported it; empty for sign-ins from before 2.24. */
+    String spotifyScope() { return p.getString("spotifyScope", ""); }
+    void setSpotifyScope(String v) { p.edit().putString("spotifyScope", v).apply(); }
+
     String spotifyAccess() { return p.getString("spotifyAccess", ""); }
     String spotifyRefresh() { return p.getString("spotifyRefresh", ""); }
     long spotifyExpiry() { return p.getLong("spotifyExpiry", 0); }
@@ -278,7 +282,7 @@ final class Prefs {
 
     void signOutSpotify() {
         p.edit().remove("spotifyAccess").remove("spotifyRefresh").remove("spotifyExpiry")
-                .remove("spotifyVerifier").apply();
+                .remove("spotifyVerifier").remove("spotifyScope").apply();
     }
 
     /** Diameter of the empty circle in the middle of that map, as a percentage of the HUD's height. */

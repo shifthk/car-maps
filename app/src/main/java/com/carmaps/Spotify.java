@@ -1,8 +1,10 @@
 package com.carmaps;
 
+import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
+import android.os.Bundle;
 import android.util.Base64;
 import android.util.Log;
 
@@ -33,7 +35,17 @@ final class Spotify {
     private static final String TAG = "Spotify";
     static final String REDIRECT = "http://127.0.0.1:43821/carmaps-spotify";
     static final int REDIRECT_PORT = 43821;
-    private static final String SCOPES = "user-read-currently-playing user-read-playback-state";
+    /**
+     * Claude Drive's full set as well as what the HUD needs, because the two apps share one sign-in
+     * (see {@link SpotifyShareProvider}) and Claude Drive controls the music.
+     */
+    private static final String SCOPES = "user-read-playback-state user-modify-playback-state "
+            + "user-read-currently-playing playlist-read-private playlist-read-collaborative "
+            + "user-library-read user-library-modify";
+    /** What sign-ins from before 2.24 asked for: enough to show what's playing, not to control it. */
+    private static final String OLD_SCOPES = "user-read-currently-playing user-read-playback-state";
+    static final String CLAUDE_DRIVE_AUTHORITY = "dev.claudedrive.spotify";
+    private static final Object TOKEN_LOCK = new Object();
     private static final String AUTH = "https://accounts.spotify.com/authorize";
     private static final String TOKEN = "https://accounts.spotify.com/api/token";
     private static final String NOW = "https://api.spotify.com/v1/me/player/currently-playing";
@@ -108,17 +120,81 @@ final class Spotify {
         String refresh = j.optString("refresh_token", "");
         prefs.setSpotifyTokens(j.getString("access_token"), refresh.isEmpty() ? prefs.spotifyRefresh() : refresh,
                 System.currentTimeMillis() + (j.optLong("expires_in", 3600) - 60) * 1000);
+        String scope = j.optString("scope", "");
+        if (!scope.isEmpty()) prefs.setSpotifyScope(scope);
     }
 
-    /** A current access token, refreshing it when it has run out. */
-    private static String token(Prefs prefs) throws Exception {
-        if (System.currentTimeMillis() < prefs.spotifyExpiry() && !prefs.spotifyAccess().isEmpty()) {
+    /** What Car Maps' own sign-in may do. */
+    static String scope(Prefs prefs) {
+        String s = prefs.spotifyScope();
+        return s.isEmpty() ? OLD_SCOPES : s;
+    }
+
+    /** Whether Car Maps' own sign-in was made before 2.24, so Claude Drive can't control music with it. */
+    static boolean oldSignIn(Prefs prefs) {
+        return signedIn(prefs) && !(" " + scope(prefs) + " ").contains(" user-modify-playback-state ");
+    }
+
+    /**
+     * A current access token from Car Maps' own sign-in, refreshing it when it has run out (or when
+     * {@code force}). One at a time: Spotify may replace the refresh token on each use, and the HUD
+     * and Claude Drive can ask at once.
+     */
+    static String token(Prefs prefs, boolean force) throws Exception {
+        synchronized (TOKEN_LOCK) {
+            if (!force && System.currentTimeMillis() < prefs.spotifyExpiry() && !prefs.spotifyAccess().isEmpty()) {
+                return prefs.spotifyAccess();
+            }
+            JSONObject j = postToken("grant_type=refresh_token&refresh_token=" + enc(prefs.spotifyRefresh())
+                    + "&client_id=" + enc(prefs.spotifyClientId()));
+            save(prefs, j);
             return prefs.spotifyAccess();
         }
-        JSONObject j = postToken("grant_type=refresh_token&refresh_token=" + enc(prefs.spotifyRefresh())
-                + "&client_id=" + enc(prefs.spotifyClientId()));
-        save(prefs, j);
-        return prefs.spotifyAccess();
+    }
+
+    // ------------------------------------------------------------------ Claude Drive's sign-in
+
+    private static volatile String borrowed = "";
+    private static volatile long borrowedUntil;
+    private static volatile boolean borrowRefresh;
+    private static volatile boolean lenderSignedIn;
+    private static volatile long lenderCheckedAt = -60_000;
+
+    /**
+     * An access token from Claude Drive's Spotify sign-in, for when Car Maps isn't signed in itself.
+     * Network work. @return null when Claude Drive isn't installed, too old or not signed in
+     */
+    private static String borrow(Context context) throws java.io.IOException {
+        if (!borrowRefresh && System.currentTimeMillis() < borrowedUntil && !borrowed.isEmpty()) return borrowed;
+        Bundle b = callClaudeDrive(context, "token", borrowRefresh ? "refresh" : null);
+        if (b == null || !b.getBoolean("signed_in", false)) return null;
+        String error = b.getString("error");
+        if (error != null) throw new java.io.IOException("Claude Drive: " + error);
+        String token = b.getString("access_token");
+        if (token == null) return null;
+        borrowed = token;
+        borrowedUntil = b.getLong("expires_at", 0);
+        borrowRefresh = false;
+        return token;
+    }
+
+    /** Whether Claude Drive is signed in to Spotify, for the settings screen; asked at most every 30 s. */
+    static boolean claudeDriveSignedIn(Context context) {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - lenderCheckedAt > 30_000) {
+            Bundle b = callClaudeDrive(context, "status", null);
+            lenderSignedIn = b != null && b.getBoolean("signed_in", false);
+            lenderCheckedAt = now;
+        }
+        return lenderSignedIn;
+    }
+
+    private static Bundle callClaudeDrive(Context context, String method, String arg) {
+        try {
+            return context.getContentResolver().call(Uri.parse("content://" + CLAUDE_DRIVE_AUTHORITY), method, arg, null);
+        } catch (Exception e) {
+            return null;   // not installed, an older version, or signed with another key
+        }
     }
 
     private static JSONObject postToken(String body) throws Exception {
@@ -156,25 +232,28 @@ final class Spotify {
      * Network work, so not on the main thread. @return the track, or null when nothing is playing
      * (or Spotify can't be reached; {@link #status} says which)
      */
-    static Track nowPlaying(Prefs prefs) {
-        if (!signedIn(prefs)) {
-            status = prefs.spotifyClientId().isEmpty() ? "No Client ID" : "Not signed in";
-            return null;
-        }
+    static Track nowPlaying(Context context, Prefs prefs) {
+        boolean own = signedIn(prefs);
         HttpURLConnection c = null;
         try {
-            String token = token(prefs);
+            String token = own ? token(prefs, false) : borrow(context);
+            if (token == null) {
+                status = prefs.spotifyClientId().isEmpty() ? "No Client ID" : "Not signed in";
+                return null;
+            }
+            String via = own ? "Signed in" : "Signed in through Claude Drive";
             c = (HttpURLConnection) new URL(NOW + "?additional_types=episode").openConnection();
             c.setConnectTimeout(10000);
             c.setReadTimeout(15000);
             c.setRequestProperty("Authorization", "Bearer " + token);
             int code = c.getResponseCode();
             if (code == 204) {
-                status = "Signed in; nothing playing";
+                status = via + "; nothing playing";
                 return null;
             }
             if (code == 401) {
-                prefs.setSpotifyTokens("", prefs.spotifyRefresh(), 0);   // refresh on the next try
+                if (own) prefs.setSpotifyTokens("", prefs.spotifyRefresh(), 0);   // refresh on the next try
+                else borrowRefresh = true;
                 status = "Spotify turned the sign-in away; trying again";
                 return null;
             }
@@ -194,7 +273,7 @@ final class Spotify {
             JSONObject j = new JSONObject(read(c.getInputStream()));
             JSONObject item = j.optJSONObject("item");
             if (item == null) {
-                status = "Signed in; nothing playing";
+                status = via + "; nothing playing";
                 return null;
             }
             Track t = new Track();
@@ -230,7 +309,7 @@ final class Spotify {
                 }
                 t.artUrl = best;
             }
-            status = "Signed in; showing " + (t.playing ? "what's playing" : "the paused track");
+            status = via + "; showing " + (t.playing ? "what's playing" : "the paused track");
             return t;
         } catch (Exception e) {
             Log.d(TAG, "Now playing: " + e);
