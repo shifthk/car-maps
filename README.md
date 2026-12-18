@@ -2,15 +2,17 @@
 
 An OpenStreetMap map in a floating window for an Android car screen (built for the Zeekr 7X), with turn-by-turn directions and a mini map on the head-up display. With your own free TomTom key, the map, search, routes and live traffic all come from TomTom. Without one, the map, search and routes come from OpenStreetMap, with nothing to sign up for and no traffic.
 
-- **Floating window**: a map drawn over every other app, with a search box above it.
+- **Floating window**: a map drawn over every other app, with a search box above it. Opening the app puts its round button on the screen.
   - Tap the round button on the window's top right corner to hide or show the map.
+  - Hold the round button to talk to Claude (see below).
   - Drag the round button to move the window; drag the grip in the bottom left corner to resize it.
   - Drag the map to move it, pinch or double-tap to zoom. The ◎ button goes back to following the car.
   - The **N / ▲** button switches between north up and turning the map so the way ahead is up while it follows the car (place names on the map turn with it).
   - The **$** button switches between allowing and avoiding toll roads (crossed out in red while avoiding). If a route is showing or being followed, it is worked out again straight away.
 - **Saved places**: buttons for Home, Work and your favourites sit under the search box. Tap ☆ beside any search result or recent place to save it; hold a saved button to change or clear it.
 - **Finding somewhere**: type in the search box (results appear as you type, nearest first), pick one of your recent places, or hold a finger on the map to drop a pin.
-- **From other apps**: Car Maps accepts map links (`geo:` and Google Maps `google.navigation:` links), so a voice assistant such as [Claude Drive](https://github.com/shifthk/ClaudeDrive), a calendar or a message can send it a destination. The map opens, finds the place and shows the routes; a navigation link also starts guidance straight away.
+- **Claude, the voice assistant** (merged in from [Claude Drive](https://github.com/shifthk/ClaudeDrive), in the package `dev.claudedrive`): hold the map's round button, or say "Hey Claude", and ask. The button turns clay coloured while Claude listens (the ring grows with your voice), thinks (a spinning arc) and talks; tap it then to finish listening or stop. Answers show in a card beside the button and are spoken. Claude can start guidance on this map, read the car's speed, battery and location, search the web, play and control Spotify, control Home Assistant and bring up a WireGuard VPN. Sign in and set it up under **Claude** in the settings.
+- **From other apps**: Car Maps accepts map links (`geo:` and Google Maps `google.navigation:` links), so a calendar or a message can send it a destination. The map opens, finds the place and shows the routes; a navigation link also starts guidance straight away.
 - **Route**: the app draws up to three driving routes, with a button for each showing its time, distance and whether it has tolls. Tap one to choose it, then **Start**.
 - **Day and night**: the map goes dark at sunset and light at sunrise where the car is; settings can fix it light or dark, or follow the car's own theme.
 - **Guidance**: the next turn shows in the bar under the map, on the HUD (arrow, distance, instruction, arrival time, and a mini map of the route ahead with the car pointing up), and is spoken if the car has a text-to-speech engine. Leave the route and it finds a new one.

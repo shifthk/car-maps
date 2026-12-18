@@ -187,6 +187,8 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
         String action = intent == null || intent.getAction() == null ? ACTION_START : intent.getAction();
         if (ACTION_STOP.equals(action)) {
             prefs.setEnabled(false);
+            // Claude lives on the map's button, so it goes too (and comes back with the map).
+            dev.claudedrive.OverlayService.stop(this);
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -201,6 +203,7 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
             int[] size = screenSize();
             window.open(size[0], size[1]);
         }
+        dev.claudedrive.OverlayService.startIfWanted(this);
         if (ACTION_RESET_POSITION.equals(action)) window.resetPosition();
         if (ACTION_HUD_TEST.equals(action)) hud.test();
         // Start and refresh both pick up whatever changed: permissions and settings.

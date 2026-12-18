@@ -59,8 +59,8 @@ public class MainActivity extends Activity {
     private static final int ACCENT = 0xFF4C9BFF, PRIMARY = 0xFF1A73E8, SECONDARY = 0xFF2B323A;
     private static final int GOOD = 0xFF34C77B, WARN = 0xFFF2B33D, OFF = 0xFF5A6470;
 
-    private static final String[] TABS = {"Overview", "Map and directions", "Traffic (TomTom)", "Head-up display",
-            "Spotify", "About"};
+    private static final String[] TABS = {"Overview", "Claude", "Map and directions", "Traffic (TomTom)",
+            "Head-up display", "Spotify", "About"};
 
     private Prefs prefs;
     private Updater updater;
@@ -92,6 +92,7 @@ public class MainActivity extends Activity {
         getWindow().getDecorView().setBackgroundColor(BG);
 
         buildOverview();
+        buildClaude();
         buildMap();
         buildTraffic();
         buildHud();
@@ -177,6 +178,9 @@ public class MainActivity extends Activity {
 
         showTab(Math.max(0, Math.min(TABS.length - 1, prefs.settingsTab())));
         updater.autoCheck();
+
+        // Opening the app puts the floating button on the screen.
+        if (!MapService.running && Settings.canDrawOverlays(this)) MapService.start(this);
     }
 
     private void showTab(int index) {
@@ -279,6 +283,33 @@ public class MainActivity extends Activity {
                 : s.equals("Off") || s.equals("Not started") ? OFF : WARN);
         statusRow("Spotify", this::spotifyStatus, s -> s.equals("not set up") || s.equals("Signed out") ? OFF
                 : s.contains("signed in") || s.contains("Playing") || s.contains("playing") ? GOOD : WARN);
+    }
+
+    private void buildClaude() {
+        newPage("Claude");
+        pageNote("Your voice assistant, on the floating map's round button. Hold the button to ask, or say "
+                + "\"Hey Claude\" if that's switched on. While Claude is listening or talking, tap the button to "
+                + "finish or stop. It can navigate here in Car Maps, check the car, search the web, play Spotify "
+                + "and control your Home Assistant.");
+
+        section(null);
+        statusRow("Claude", this::claudeStatus, s -> s.startsWith("On") ? GOOD
+                : s.startsWith("Not signed") ? OFF : WARN);
+        padded(button("Open Claude's settings", true, v ->
+                startActivity(new Intent(this, dev.claudedrive.LoginActivity.class))));
+        rowNote("Sign in, the microphone, the voice, \"Hey Claude\", personality, Home Assistant, the WireGuard VPN "
+                + "and Spotify for Claude are all there.");
+    }
+
+    private String claudeStatus() {
+        dev.claudedrive.Prefs claude = new dev.claudedrive.Prefs(this);
+        if (!claude.isLoggedIn()) return "Not signed in";
+        if (!claude.getAssistantOn()) return "Turned off";
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            return "Needs the microphone (open Claude's settings)";
+        }
+        if (dev.claudedrive.OverlayService.getRunning()) return "On";
+        return MapService.running ? "Starting" : "Starts with the floating map";
     }
 
     private void buildMap() {
@@ -529,6 +560,9 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         handler.post(tick);
+        // In front now, so Android lets Claude have the microphone.
+        if (MapService.running) dev.claudedrive.OverlayService.startIfWanted(this);
+        dev.claudedrive.OverlayService.regainMicrophoneIfBlocked(this);
     }
 
     @Override

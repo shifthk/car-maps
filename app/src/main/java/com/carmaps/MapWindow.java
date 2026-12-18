@@ -7,6 +7,8 @@ import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
@@ -17,6 +19,7 @@ import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.Log;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
@@ -32,6 +35,8 @@ import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+
+import dev.claudedrive.OverlayService;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -332,6 +337,7 @@ final class MapWindow implements TileMap.Listener {
         ilp.setMargins(0, (rowH - innerIcon) / 2, inset, 0);
         frame.addView(icon, ilp);
         icon.setOnTouchListener(new MoveTouch());
+        OverlayService.setButton(claudeButton);
 
         wireSearch();
         updateRecenter();
@@ -419,6 +425,7 @@ final class MapWindow implements TileMap.Listener {
 
     void destroy() {
         destroyed = true;
+        if (OverlayService.getButton() == claudeButton) OverlayService.setButton(null);
         main.removeCallbacksAndMessages(null);
         map.release();
         if (added) {
@@ -966,16 +973,56 @@ final class MapWindow implements TileMap.Listener {
         prefs.setWindow(x, y, w, h);
     }
 
+    /** The button was held: ask Claude, or open Claude's settings if it isn't running. */
+    private void askClaude() {
+        if (OverlayService.press()) return;
+        OverlayService.startIfWanted(ui);
+        android.content.Intent open = new android.content.Intent(ui, dev.claudedrive.LoginActivity.class)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            ui.startActivity(open);
+        } catch (RuntimeException e) {
+            Log.w("MapWindow", "Couldn't open Claude's settings", e);
+        }
+    }
+
     private int dp(float v) {
         return Math.round(v * ui.getResources().getDisplayMetrics().density);
     }
 
-    /** Tap the round button to show or hide the map; drag it to move the window. */
+    /** Claude's button is this one: where it is, and Claude's state drawn on it. */
+    private final OverlayService.Button claudeButton = new OverlayService.Button() {
+        @Override
+        public Rect anchor() {
+            if (!added || !icon.isAttachedToWindow()) return null;
+            int[] at = new int[2];
+            icon.getLocationOnScreen(at);
+            return new Rect(at[0], at[1], at[0] + icon.getWidth(), at[1] + icon.getHeight());
+        }
+
+        @Override
+        public void showClaude(int state, float level) {
+            icon.setClaude(state, level);
+        }
+    };
+
+    /**
+     * Tap the round button to show or hide the map; drag it to move the window. Hold it to ask Claude;
+     * while Claude is listening or talking, a tap is for Claude (finish listening, or stop).
+     */
     private final class MoveTouch implements View.OnTouchListener {
         private final int slop = ViewConfiguration.get(ui).getScaledTouchSlop() * 2;
         private float downX, downY;
         private int startX, startY;
-        private boolean dragging;
+        private boolean dragging, held;
+        private View pressed;
+        private final Runnable hold = () -> {
+            if (dragging || pressed == null) return;
+            held = true;
+            pressed.setPressed(false);
+            pressed.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            askClaude();
+        };
 
         @SuppressLint("ClickableViewAccessibility")
         @Override
@@ -987,12 +1034,16 @@ final class MapWindow implements TileMap.Listener {
                     startX = x;
                     startY = y;
                     dragging = false;
+                    held = false;
+                    pressed = v;
                     v.setPressed(true);
+                    main.postDelayed(hold, ViewConfiguration.getLongPressTimeout());
                     return true;
                 case MotionEvent.ACTION_MOVE: {
                     int dx = (int) (e.getRawX() - downX), dy = (int) (e.getRawY() - downY);
-                    if (!dragging && (Math.abs(dx) > slop || Math.abs(dy) > slop)) {
+                    if (!held && !dragging && (Math.abs(dx) > slop || Math.abs(dy) > slop)) {
                         dragging = true;
+                        main.removeCallbacks(hold);
                         v.setPressed(false);
                     }
                     if (dragging) {
@@ -1007,14 +1058,19 @@ final class MapWindow implements TileMap.Listener {
                     return true;
                 }
                 case MotionEvent.ACTION_UP:
+                    main.removeCallbacks(hold);
+                    pressed = null;
                     v.setPressed(false);
                     if (dragging) save();
-                    else {
+                    else if (!held) {
                         v.playSoundEffect(android.view.SoundEffectConstants.CLICK);
-                        toggle();
+                        if (OverlayService.getBusy()) OverlayService.press();
+                        else toggle();
                     }
                     return true;
                 case MotionEvent.ACTION_CANCEL:
+                    main.removeCallbacks(hold);
+                    pressed = null;
                     v.setPressed(false);
                     if (dragging) save();
                     return true;
@@ -1090,9 +1146,14 @@ final class MapWindow implements TileMap.Listener {
 
     /** The round button: a navigation arrow, blue while a route is being followed. */
     private static final class IconButton extends View {
+        private static final int CLAY = 0xFFD97757;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path arrow = new Path();
+        private final RectF arc = new RectF();
         private boolean active;
+        /** Claude's state (OverlayService.STATE_...), and how loud the driver is while listening. */
+        private int claude;
+        private float level, shown;
 
         IconButton(Context c) {
             super(c);
@@ -1109,10 +1170,45 @@ final class MapWindow implements TileMap.Listener {
             }
         }
 
+        void setClaude(int state, float level) {
+            boolean changed = claude != state;
+            claude = state;
+            this.level = level;
+            if (changed) setContentDescription(state == OverlayService.STATE_IDLE ? null : "Claude");
+            invalidate();
+        }
+
         @Override
         protected void drawableStateChanged() {
             super.drawableStateChanged();
             invalidate();
+        }
+
+        /** Claude's mark while it's busy: a ring that swells with the driver's voice, spins, or glows. */
+        private void drawClaude(Canvas c, float s, float r, float edge) {
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(CLAY);
+            c.drawCircle(r, r, edge, paint);
+            paint.setColor(0xFFFFFFFF);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            long now = android.os.SystemClock.uptimeMillis();
+            if (claude == OverlayService.STATE_LISTENING) {
+                shown += (level - shown) * 0.35f;
+                paint.setStrokeWidth(s * 0.05f);
+                c.drawCircle(r, r, s * (0.18f + 0.16f * shown), paint);
+            } else if (claude == OverlayService.STATE_THINKING) {
+                paint.setStrokeWidth(s * 0.06f);
+                float inset = s * 0.26f;
+                arc.set(inset, inset, s - inset, s - inset);
+                c.drawArc(arc, (now % 1000) * 0.36f, 270, false, paint);
+            } else {
+                float pulse = (float) (0.5 + 0.5 * Math.sin(now / 160.0));
+                paint.setStrokeWidth(s * 0.05f);
+                c.drawCircle(r, r, s * (0.22f + 0.06f * pulse), paint);
+            }
+            paint.setStrokeCap(Paint.Cap.BUTT);
+            postInvalidateOnAnimation();
         }
 
         @Override
@@ -1120,6 +1216,10 @@ final class MapWindow implements TileMap.Listener {
             float s = getWidth(), r = s / 2f;
             // Kept a pixel inside the view so the smoothed edge is never cut off by the window.
             float edge = r - 1.5f;
+            if (claude != OverlayService.STATE_IDLE) {
+                drawClaude(c, s, r, edge);
+                return;
+            }
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(active ? 0xFF1A73E8 : 0xFF1F2428);
             c.drawCircle(r, r, edge, paint);

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cd_name">Claude</string>
+    <string name="notif_channel">Claude</string>
+    <string name="notif_title">Claude is ready</string>
+    <string name="notif_text">Hold the map\'s round button to ask.</string>
+    <string name="notif_stop">Turn Claude off</string>
+    <string name="orb_ask">Ask Claude</string>
+    <string name="orb_stop">Stop Claude</string>
+    <string name="close_answer">Close answer</string>
+    <string name="listening">Listening…</string>
+    <string name="follow_up">Still listening. Say \"thanks\" to finish.</string>
+    <string name="yes">Yes</string>
+    <string name="no">No</string>
+</resources>
