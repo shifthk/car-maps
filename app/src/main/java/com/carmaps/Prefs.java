@@ -145,6 +145,25 @@ final class Prefs {
         p.edit().putString("recents", a.toString()).apply();
     }
 
+    // ---- Home Assistant link
+
+    boolean haLink() { return p.getBoolean("ha_link", true); }
+    void setHaLink(boolean v) { p.edit().putBoolean("ha_link", v).apply(); }
+
+    /** This install's name for itself in Home Assistant, made up once. */
+    synchronized String haDeviceId() {
+        String id = p.getString("ha_device_id", null);
+        if (id == null) {
+            id = java.util.UUID.randomUUID().toString();
+            p.edit().putString("ha_device_id", id).apply();
+        }
+        return id;
+    }
+
+    /** The newest command from Home Assistant already carried out. */
+    long haLastCommand() { return p.getLong("ha_last_command", 0); }
+    void setHaLastCommand(long id) { p.edit().putLong("ha_last_command", id).apply(); }
+
     boolean voice() { return p.getBoolean("voice", true); }
     void setVoice(boolean v) { p.edit().putBoolean("voice", v).apply(); }
 

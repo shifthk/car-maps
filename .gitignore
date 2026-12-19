@@ -7,3 +7,5 @@ local.properties
 .DS_Store
 *.apk
 hud-test-screenshot.png
+__pycache__/
+*.pyc

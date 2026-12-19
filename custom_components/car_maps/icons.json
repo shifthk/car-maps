@@ -1,0 +1,22 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "navigating": { "default": "mdi:navigation-variant-outline", "state": { "on": "mdi:navigation-variant" } }
+    },
+    "button": { "stop_navigation": { "default": "mdi:map-marker-off" } },
+    "device_tracker": { "car": { "default": "mdi:car" } },
+    "sensor": {
+      "heading": { "default": "mdi:compass" },
+      "destination": { "default": "mdi:map-marker" },
+      "arrival": { "default": "mdi:map-clock" },
+      "distance_remaining": { "default": "mdi:map-marker-distance" },
+      "time_remaining": { "default": "mdi:timer-outline" },
+      "next_instruction": { "default": "mdi:sign-direction" }
+    },
+    "text": { "send_destination": { "default": "mdi:map-search" } }
+  },
+  "services": {
+    "navigate": { "service": "mdi:navigation-variant" },
+    "stop_navigation": { "service": "mdi:map-marker-off" }
+  }
+}

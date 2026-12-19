@@ -41,7 +41,7 @@ import java.util.concurrent.Executors;
  * OpenStreetMap data ({@link Router}), and gives turn-by-turn guidance on the map window, on the
  * HUD and by voice.
  */
-public class MapService extends Service implements MapWindow.Host, LocationListener {
+public class MapService extends Service implements MapWindow.Host, LocationListener, HaLink.Host {
 
     private static final String TAG = "MapService";
 
@@ -98,6 +98,9 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
     private MapWindow window;
     private Hud hud;
     private Speaker speaker;
+    private HaLink ha;
+    /** The latest guidance progress, for Home Assistant; null when not guiding. */
+    private Nav.Progress lastProgress;
     private LocationManager locations;
     private boolean listening;
 
@@ -176,6 +179,7 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
         wm = windowContext.getSystemService(WindowManager.class);
         window = new MapWindow(ui, wm, prefs, this);
         hud = new Hud(this, prefs);
+        ha = new HaLink(this, prefs, this);
         locations = getSystemService(LocationManager.class);
         goForeground();
         main.postDelayed(themeTick, 60000);
@@ -210,6 +214,8 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
         startLocation();
         window.refresh();
         hud.refresh();
+        ha.refresh();
+        reportToHa();
         applyTheme();
         if (prefs.voice() && speaker == null) speaker = new Speaker(this);
         if (!prefs.voice() && speaker != null) {
@@ -231,6 +237,7 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
         io.shutdownNow();
         window.destroy();
         hud.release();
+        ha.release();
         if (speaker != null) speaker.release();
         super.onDestroy();
     }
@@ -352,6 +359,7 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
                 learnWay();
                 endNav();
                 window.showMessage("You have arrived", name);
+                reportToHa();
                 return;
             }
             showProgress(p);
@@ -368,6 +376,7 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
             window.showMessage("Finding a route…", dest.name);
             requestRoute(false);
         }
+        reportToHa();
     }
 
     /** Dark or light map, by the setting: fixed, by the sun where the car is, or by the car's own theme. */
@@ -597,6 +606,7 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
         }
         say("Starting route to " + dest.name + ". "
                 + Geo.duration(route.durationSec).replace(" h ", " hours ").replace("min", "minutes") + ".");
+        reportToHa();
     }
 
     @Override
@@ -652,6 +662,8 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
         window.setGuiding(false);
         hud.setNav(null);
         hud.setRoute(null);
+        lastProgress = null;
+        reportToHa();
     }
 
     private void offer() {
@@ -839,6 +851,7 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
         window.setSpeed(p.offRoute ? 0 : p.speedLimit, p.over);
         window.setLanes(p.offRoute ? null : p.lanes);
         hud.setNav(p);
+        lastProgress = p;
         if (p.offRoute) {
             window.showTurn(null, "Rerouting…", "Finding a new route");
             return;
@@ -846,6 +859,46 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
         String title = Geo.distance(p.distToManeuver) + "  ·  " + p.text;
         String sub = Geo.clock(p.eta) + " arrival  ·  " + Geo.duration(p.remainSec) + "  ·  " + Geo.distance(p.remainDist);
         window.showTurn(Maneuvers.of(p.maneuver), title, sub);
+    }
+
+    // ------------------------------------------------------------------ Home Assistant
+
+    private void reportToHa() {
+        if (ha != null) ha.report(last, trip());
+    }
+
+    /** The trip as the Car Maps integration reads it. */
+    private org.json.JSONObject trip() {
+        org.json.JSONObject t = new org.json.JSONObject();
+        try {
+            t.put("active", navigating);
+            if (dest != null && navigating) {
+                t.put("destination", dest.name).put("latitude", dest.lat).put("longitude", dest.lng);
+                Nav.Progress p = lastProgress;
+                if (p != null && !p.offRoute) {
+                    t.put("arrival", p.eta / 1000).put("distance", Math.round(p.remainDist))
+                            .put("duration", Math.round(p.remainSec)).put("next", p.text);
+                }
+            }
+        } catch (org.json.JSONException ignored) {
+            // Only from NaN or infinite numbers: send what there is.
+        }
+        return t;
+    }
+
+    @Override
+    public void haNavigate(String query, double lat, double lng, String name, boolean start) {
+        if (navigating) endNav();   // a new destination from home replaces the trip
+        Intent go = new Intent().putExtra(EXTRA_START, start).putExtra(EXTRA_LABEL, name);
+        if (query != null) go.putExtra(EXTRA_QUERY, query);
+        else go.putExtra(EXTRA_LAT, lat).putExtra(EXTRA_LNG, lng);
+        navigateTo(go);
+    }
+
+    @Override
+    public void haStop() {
+        if (navigating) endNav();
+        clearDestination();
     }
 
     private static String friendly(Exception e) {

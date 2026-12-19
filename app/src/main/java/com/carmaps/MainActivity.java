@@ -59,7 +59,7 @@ public class MainActivity extends Activity {
     private static final int ACCENT = 0xFF4C9BFF, PRIMARY = 0xFF1A73E8, SECONDARY = 0xFF2B323A;
     private static final int GOOD = 0xFF34C77B, WARN = 0xFFF2B33D, OFF = 0xFF5A6470;
 
-    private static final String[] TABS = {"Overview", "Claude", "Map and directions", "Traffic (TomTom)",
+    private static final String[] TABS = {"Overview", "Claude", "Home Assistant", "Map and directions", "Traffic (TomTom)",
             "Head-up display", "Spotify", "About"};
 
     private Prefs prefs;
@@ -93,6 +93,7 @@ public class MainActivity extends Activity {
 
         buildOverview();
         buildClaude();
+        buildHomeAssistant();
         buildMap();
         buildTraffic();
         buildHud();
@@ -299,6 +300,33 @@ public class MainActivity extends Activity {
                 startActivity(new Intent(this, dev.claudedrive.LoginActivity.class))));
         rowNote("Sign in, the microphone, the voice, \"Hey Claude\", personality, Home Assistant, the WireGuard VPN "
                 + "and Spotify for Claude are all there.");
+    }
+
+    private void buildHomeAssistant() {
+        newPage("Home Assistant");
+        pageNote("Shares where the car is and the trip it's on with your Home Assistant, and takes destinations "
+                + "sent from there: from a dashboard, an automation or Assist. Needs the Car Maps integration "
+                + "in Home Assistant.");
+
+        section(null);
+        statusRow("Link", () -> HaLink.status, s -> s.startsWith("Connected") ? GOOD
+                : s.equals("Off") ? OFF : WARN);
+        toggle("Connect to Home Assistant", "Uses the address and token in Claude's settings", prefs.haLink(),
+                prefs::setHaLink);
+        padded(button("Open Claude's settings", false, v ->
+                startActivity(new Intent(this, dev.claudedrive.LoginActivity.class))));
+
+        section("Setting it up");
+        rowNote("1. In Home Assistant, open HACS, choose Custom repositories and add "
+                + "https://github.com/shifthk/car-maps as an Integration. Download Car Maps, then restart "
+                + "Home Assistant.\n\n"
+                + "2. Settings, Devices & services, Add integration, Car Maps. Name the car.\n\n"
+                + "3. Here, enter your Home Assistant's address and a long-lived token in Claude's settings, "
+                + "if they aren't there already. The link above turns green once it's paired.\n\n"
+                + "The car then shows up as a tracker with its speed, destination, arrival time and distance "
+                + "left. Send it somewhere with the car_maps.navigate action or the car's Send destination box. "
+                + "Position updates go every 10 seconds while driving and every 2 minutes when parked, only to "
+                + "your own Home Assistant.");
     }
 
     private String claudeStatus() {

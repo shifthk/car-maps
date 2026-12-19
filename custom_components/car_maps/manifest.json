@@ -1,0 +1,13 @@
+{
+  "domain": "car_maps",
+  "name": "Car Maps",
+  "codeowners": ["@shifthk"],
+  "config_flow": true,
+  "dependencies": ["http"],
+  "documentation": "https://github.com/shifthk/car-maps#home-assistant",
+  "integration_type": "device",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/shifthk/car-maps/issues",
+  "requirements": [],
+  "version": "1.0.0"
+}

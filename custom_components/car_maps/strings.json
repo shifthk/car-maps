@@ -1,0 +1,84 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Add a car",
+        "description": "Name the car. Then turn on \"Connect to Home Assistant\" in Car Maps' settings, on its Home Assistant tab: the app pairs itself with this entry the first time it connects. Add one entry for each car.",
+        "data": {
+          "name": "Car name"
+        }
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "navigating": { "name": "Navigating" },
+      "connected": { "name": "Connected" }
+    },
+    "button": {
+      "stop_navigation": { "name": "Stop navigation" }
+    },
+    "sensor": {
+      "speed": { "name": "Speed" },
+      "heading": { "name": "Heading" },
+      "destination": { "name": "Destination" },
+      "arrival": { "name": "Arrival time" },
+      "distance_remaining": { "name": "Distance remaining" },
+      "time_remaining": { "name": "Time remaining" },
+      "next_instruction": { "name": "Next instruction" }
+    },
+    "text": {
+      "send_destination": { "name": "Send destination" }
+    }
+  },
+  "services": {
+    "navigate": {
+      "name": "Navigate",
+      "description": "Sends a destination to the car. Car Maps finds it and starts guiding. Give one of: an address or place, coordinates, or an entity with a position.",
+      "fields": {
+        "device_id": {
+          "name": "Car",
+          "description": "Which car. Not needed if there is only one."
+        },
+        "destination": {
+          "name": "Address or place",
+          "description": "Searched for by Car Maps, near the car."
+        },
+        "latitude": { "name": "Latitude", "description": "With longitude, an exact spot." },
+        "longitude": { "name": "Longitude", "description": "With latitude, an exact spot." },
+        "entity_id": {
+          "name": "Entity",
+          "description": "A zone, person or tracker: the car goes to where it is now."
+        },
+        "name": {
+          "name": "Name",
+          "description": "What the map calls the destination."
+        },
+        "start": {
+          "name": "Start guidance",
+          "description": "Start guiding at once. Off shows the routes and waits for the driver to press Start."
+        }
+      }
+    },
+    "stop_navigation": {
+      "name": "Stop navigation",
+      "description": "Ends the car's guidance and clears the destination.",
+      "fields": {
+        "device_id": {
+          "name": "Car",
+          "description": "Which car. Not needed if there is only one."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "no_cars": { "message": "No Car Maps car is set up." },
+    "choose_car": { "message": "There is more than one car: choose which one." },
+    "not_a_car": { "message": "Device {device_id} isn't a Car Maps car." },
+    "one_destination": {
+      "message": "Give exactly one of: an address or place, latitude and longitude together, or an entity."
+    },
+    "unknown_entity": { "message": "{entity_id} doesn't exist." },
+    "no_position": { "message": "{entity_id} has no position to go to right now." }
+  }
+}

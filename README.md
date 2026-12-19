@@ -72,6 +72,40 @@ The APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
 **Updates**: the settings screen checks for a newer release when it opens, and **Check for updates** does it on demand. The first time, Android asks you to allow Car Maps to install apps.
 
+## Home Assistant
+
+Car Maps can share where the car is and the trip it's on with your Home Assistant, and take destinations sent from there. The integration is in this repository, under `custom_components/car_maps`.
+
+1. In Home Assistant, open **HACS**, choose **Custom repositories**, and add `https://github.com/shifthk/car-maps` with the type **Integration**. Download **Car Maps**, then restart Home Assistant. Or copy `custom_components/car_maps` into your Home Assistant's `config/custom_components` folder and restart.
+2. Go to **Settings › Devices & services › Add integration › Car Maps** and name the car. Add one entry per car.
+3. In Car Maps, enter your Home Assistant's address and a long-lived access token in Claude's settings, if they aren't there already. Then check that **Connect to Home Assistant** is on, under the **Home Assistant** settings tab. The app pairs itself with the free entry the first time it connects.
+
+**What you get**, on the car's device:
+- A tracker on the map, so zones and automations work as they do for a phone.
+- Speed, plus heading (turned off by default).
+- While guiding: destination, arrival time, distance remaining, time remaining and the next instruction.
+- **Navigating** and **Connected** binary sensors.
+- A **Send destination** text box and a **Stop navigation** button.
+
+**Sending a destination**: use the `car_maps.navigate` action with one of these:
+- `destination`: an address or place, searched for near the car.
+- `latitude` and `longitude`.
+- `entity_id`: a zone, person or tracker.
+
+Add `start: false` to show the routes without starting guidance. `car_maps.stop_navigation` ends guidance.
+
+```yaml
+action: car_maps.navigate
+data:
+  entity_id: zone.work
+```
+
+**How it talks to Home Assistant**:
+- It uses the normal Home Assistant API with your token: `POST /api/car_maps/update` for reports, and `GET /api/car_maps/commands` for destinations.
+- Home Assistant holds that request open for up to 25 seconds, so a destination arrives within a second or two while the map is running.
+- A destination is held for up to 30 minutes for a car that isn't connected. It's lost if Home Assistant restarts before the car picks it up.
+- Position goes every 10 seconds while moving and every 2 minutes when parked.
+
 ## Tested and not tested
 
 Version 2.0 (the OpenStreetMap map, search, the on-top HUD window and the updater) compiles, and the services it calls were checked to answer, but it has not been run on any device yet. Version 2.7's additions (saved places, route choices, the turning map, speed limits, lanes, incidents, automatic night colours) and version 2.8's HUD map around the car have not been run on a device either; 2.8's road filter was only checked on downloaded tiles of inner Sydney. The TomTom parts (map, search, routes and traffic, versions 2.1 and 2.2, and 2.7's limits, lanes and incidents) were written from TomTom's documentation and have not been run with a real key: the only check made was that TomTom's server turns away a wrong key. The earlier Google-based version was run on a tablet with a simulated HUD display; the route following, HUD picture and floating window mechanics carried over from it.

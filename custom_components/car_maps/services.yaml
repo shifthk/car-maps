@@ -1,0 +1,47 @@
+navigate:
+  fields:
+    device_id:
+      selector:
+        device:
+          integration: car_maps
+          multiple: true
+    destination:
+      example: "1 Harbour Road, Wan Chai"
+      selector:
+        text:
+    latitude:
+      selector:
+        number:
+          min: -90
+          max: 90
+          step: any
+          mode: box
+    longitude:
+      selector:
+        number:
+          min: -180
+          max: 180
+          step: any
+          mode: box
+    entity_id:
+      selector:
+        entity:
+          domain:
+            - zone
+            - person
+            - device_tracker
+    name:
+      selector:
+        text:
+    start:
+      default: true
+      selector:
+        boolean:
+
+stop_navigation:
+  fields:
+    device_id:
+      selector:
+        device:
+          integration: car_maps
+          multiple: true
