@@ -14,8 +14,8 @@ android {
         applicationId = "com.carmaps"
         minSdk = 29
         targetSdk = 34
-        versionCode = 30
-        versionName = "3.1"
+        versionCode = 31
+        versionName = "3.2"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
@@ -79,6 +79,7 @@ dependencies {
     implementation("net.java.dev.jna:jna:5.13.0@aar")
     implementation("ai.moonshine:moonshine-voice:0.1.6")
     implementation("com.wireguard.android:tunnel:1.0.20260102")
+    implementation("com.google.zxing:core:3.5.3")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
     testImplementation("junit:junit:4.13.2")
     // Android's own org.json is only a stub in unit tests.

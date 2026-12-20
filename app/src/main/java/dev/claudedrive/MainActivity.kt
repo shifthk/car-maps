@@ -40,11 +40,35 @@ class MainActivity : AppCompatActivity() {
     private val openVpnFile =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri == null) return@registerForActivityResult
+            if (contentResolver.getType(uri)?.startsWith("image/") == true) return@registerForActivityResult readVpnPicture(uri)
             val text = runCatching {
                 contentResolver.openInputStream(uri)?.use { it.readBytes().take(64 * 1024).toByteArray().decodeToString() }
             }.getOrNull()
             if (text == null) toast("Couldn't read that file") else saveVpnConfig(text)
         }
+
+    /** The WireGuard QR code, read with one of the car's cameras. */
+    private val scanVpnQr =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            result.data?.getStringExtra(QrScanActivity.EXTRA_TEXT)?.let { saveVpnConfig(it) }
+        }
+
+    /** A picture of the WireGuard QR code (a screenshot, say), opened as a file. */
+    private fun readVpnPicture(uri: Uri) {
+        Thread {
+            val text = runCatching {
+                contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it) }
+                    ?.let { QrDecoder.decode(it) }
+            }.getOrNull()
+            runOnUiThread {
+                when {
+                    text == null -> toast("No QR code found in that picture")
+                    !QrScanActivity.looksLikeWireGuard(text) -> toast("That QR code isn't a WireGuard tunnel config")
+                    else -> saveVpnConfig(text)
+                }
+            }
+        }.start()
+    }
 
     private val vpnTick = object : Runnable {
         override fun run() {
@@ -333,7 +357,8 @@ class MainActivity : AppCompatActivity() {
     private fun askVpnConfig() {
         val pad = (20 * resources.displayMetrics.density).toInt()
         val help = TextView(this).apply {
-            text = "Paste the tunnel config from your WireGuard server, or open a .conf file. It looks like:\n\n" +
+            text = "Scan the tunnel's QR code with one of the car's cameras, paste the tunnel config from your " +
+                "WireGuard server, or open a .conf file (or a picture of the QR code). The config looks like:\n\n" +
                 "[Interface]\nPrivateKey = …\nAddress = 10.0.0.2/32\nDNS = 1.1.1.1\n\n[Peer]\nPublicKey = …\n" +
                 "Endpoint = vpn.example.com:51820\nAllowedIPs = 0.0.0.0/0\n\n" +
                 "The private key stays on this car, encrypted."
@@ -348,20 +373,29 @@ class MainActivity : AppCompatActivity() {
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
                 android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
         }
+        var dialog: AlertDialog? = null
+        val scan = Button(this).apply {
+            text = "Scan the QR code with a car camera"
+            setOnClickListener {
+                dialog?.dismiss()
+                scanVpnQr.launch(QrScanActivity.intent(this@MainActivity))
+            }
+        }
         val form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad / 2, pad, 0)
+            addView(scan)
             addView(help)
             addView(field)
         }
-        AlertDialog.Builder(this)
+        dialog = AlertDialog.Builder(this)
             .setTitle("Set up WireGuard")
             .setView(android.widget.ScrollView(this).apply { addView(form) })
             .setPositiveButton("Save") { _, _ ->
                 val text = field.text.toString()
                 if (text.isNotBlank()) saveVpnConfig(text)
             }
-            .setNeutralButton("Open a .conf file") { _, _ ->
+            .setNeutralButton("Open a file") { _, _ ->
                 runCatching { openVpnFile.launch(arrayOf("*/*")) }.onFailure { toast("This car has no file picker; paste the config instead") }
             }
             .setNegativeButton("Cancel", null)

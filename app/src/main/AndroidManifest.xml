@@ -26,6 +26,10 @@
     <uses-permission android:name="android.car.permission.CAR_ENERGY_PORTS" />
 
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <!-- For scanning a WireGuard QR code with one of the car's cameras; the app works without one. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
 
     <queries>
@@ -108,6 +112,12 @@
             android:name="dev.claudedrive.MainActivity"
             android:exported="false"
             android:launchMode="singleTask"
+            android:theme="@style/Theme.ClaudeDrive" />
+
+        <activity
+            android:name="dev.claudedrive.QrScanActivity"
+            android:exported="false"
+            android:label="Scan the WireGuard QR code"
             android:theme="@style/Theme.ClaudeDrive" />
 
         <activity
