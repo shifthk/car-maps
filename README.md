@@ -1,5 +1,11 @@
 # Car Maps
 
+## 3.3 navigation and replay
+
+The [desktop journey simulator](simulator/README.md) runs the same route matching and guidance logic as the Android app. It includes five offline examples and CSV replay. Run `./gradlew :app:testDebugUnitTest :simulator:test :simulator:jar :app:assembleDebug` to test and build both.
+
+Guidance weighs heading and recent progress on adjacent roads. Arrival needs reliable readings at least one second apart within 35 m of the route endpoint and within 20 m of the road. After ten seconds without a usable position the HUD and floating window clear turn guidance until a fresh fix arrives. Failed off-route requests retry after 8, 16, 32 and then 60 seconds while positions keep arriving. These behaviours were checked with synthetic traces. Device, HUD and live driving validation are still outstanding.
+
 An OpenStreetMap map in a floating window for an Android car screen (built for the Zeekr 7X), with turn-by-turn directions and a mini map on the head-up display. With your own free TomTom key, the map, search, routes and live traffic all come from TomTom. Without one, the map, search and routes come from OpenStreetMap, with nothing to sign up for and no traffic.
 
 - **Floating window**: a map drawn over every other app, with a search box above it. Opening the app puts its round button on the screen.

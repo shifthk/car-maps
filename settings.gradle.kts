@@ -16,3 +16,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "CarMaps"
 include(":app")
+include(":simulator")

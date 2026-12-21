@@ -62,7 +62,7 @@ final class Router {
      *              null for the router's own choice. With one, no alternatives are asked for.
      */
     static List<Nav.Route> find(Location from, Dest to, boolean avoidTolls, boolean avoidHighways, String tomtomKey,
-                                int alternatives, UsualRoutes.Way along) throws IOException, JSONException {
+                                int alternatives, Nav.Way along) throws IOException, JSONException {
         if (along != null) alternatives = 0;
         if (!tomtomKey.isEmpty()) {
             try {
@@ -105,7 +105,7 @@ final class Router {
 
     /** @return "routes" from TomTom's Calculate Route, with text instructions */
     private static JSONArray tomtom(Location from, Dest to, boolean avoidTolls, boolean avoidHighways, String key,
-                                    int alternatives, boolean extras, UsualRoutes.Way along)
+                                    int alternatives, boolean extras, Nav.Way along)
             throws IOException, JSONException {
         StringBuilder url = new StringBuilder(TOMTOM).append(String.format(Locale.US,
                 "routing/1/calculateRoute/%.6f,%.6f:%.6f,%.6f/json", from.getLatitude(), from.getLongitude(),
@@ -147,7 +147,7 @@ final class Router {
      * {@code max}), leaving out the first and last couple of hundred metres, where the start and
      * destination themselves take over. Each is {lat, lng, heading to the next point}.
      */
-    static List<double[]> sample(UsualRoutes.Way w, double spacing, int max) {
+    static List<double[]> sample(Nav.Way w, double spacing, int max) {
         double total = UsualRoutes.length(w.lat, w.lng);
         double step = Math.max(spacing, total / max);
         List<double[]> out = new ArrayList<>();
@@ -279,7 +279,7 @@ final class Router {
 
     /** @return Valhalla's "trip" for the best driving route, followed by those of any alternatives */
     static List<JSONObject> route(Location from, Dest to, boolean avoidTolls, boolean avoidHighways, int alternatives,
-                                  UsualRoutes.Way along) throws IOException, JSONException {
+                                  Nav.Way along) throws IOException, JSONException {
         JSONObject origin = new JSONObject().put("lat", from.getLatitude()).put("lon", from.getLongitude());
         // While moving, say which way the car is facing so the route doesn't start with a U-turn.
         if (from.hasBearing() && from.hasSpeed() && from.getSpeed() > 3f) {

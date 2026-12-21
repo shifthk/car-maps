@@ -2,6 +2,7 @@ package com.carmaps;
 
 import android.content.Context;
 import android.util.Log;
+import com.carmaps.Nav.Way;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -40,16 +41,6 @@ final class UsualRoutes {
     /** Lines shorter than this aren't worth keeping or following. */
     private static final double MIN_LENGTH_M = 1000;
     private static final int MAX_KEPT = 60;
-
-    /** A way of getting somewhere, as the car drove it. */
-    static final class Way {
-        double[] lat, lng;
-        double toLat, toLng;
-        String toName = "";
-        /** How many journeys went this way. */
-        int count;
-        long lastUsed;
-    }
 
     private final File file;
     private final List<Way> ways = new ArrayList<>();

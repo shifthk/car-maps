@@ -23,6 +23,15 @@ final class Nav {
         double seconds;
     }
 
+    /** A way of getting somewhere, as the car drove it. */
+    static final class Way {
+        double[] lat, lng;
+        double toLat, toLng;
+        String toName = "";
+        int count;
+        long lastUsed;
+    }
+
     static final class Route {
         /** The line to follow: points and the distance travelled to reach each one. */
         double[] lat, lng, cum;
@@ -42,7 +51,7 @@ final class Nav {
         /** The stretches before junctions where the router says which lanes to be in. */
         final List<LaneSpot> lanes = new ArrayList<>();
         /** The way the driver usually goes, when this route was made to follow it; otherwise null. */
-        UsualRoutes.Way usual;
+        Way usual;
 
         /** @param r one entry of "routes" in a TomTom Calculate Route response asked for with text instructions */
         static Route parseTomTom(JSONObject r) throws JSONException {
@@ -309,7 +318,10 @@ final class Nav {
         return route;
     }
 
-    Progress update(double lat, double lng, float accuracy) {
+    private double previousAlong;
+    private long previousTime = -1;
+
+    Progress update(double lat, double lng, float accuracy, long timeMs, double speed, double heading) {
         Route r = route;
         int n = r.lat.length;
         double cosLat = Math.cos(Math.toRadians(lat));
@@ -317,10 +329,17 @@ final class Nav {
         // Look near where the car last was first, so a road that doubles back doesn't confuse things.
         int from = Math.max(0, lastSegment - 10);
         int to = Math.min(n - 2, lastSegment + 200);
-        double[] best = nearest(r, lat, lng, cosLat, from, to);
+        double seconds = previousTime < 0 ? 0 : (timeMs - previousTime) / 1000.0;
+        // A short GPS gap still permits forward travel. After a longer gap reacquire globally.
+        boolean reacquire = seconds > 30;
+        double expected = previousAlong + Math.max(0, speed) * seconds;
+        double margin = 25 + Math.min(accuracy, 25) + seconds * (speed < 0 ? 45 : 12);
+        double[] best = match(r, lat, lng, cosLat, reacquire ? 0 : from, reacquire ? n - 2 : to,
+                reacquire ? Double.NaN : expected, margin, speed >= 3 ? heading : Double.NaN);
         double allowed = OFF_ROUTE_M + Math.min(Math.max(accuracy, 0f), 50f);
-        if (best[1] > allowed) {
-            double[] anywhere = nearest(r, lat, lng, cosLat, 0, n - 2);
+        if (best[1] > allowed && !reacquire && (from > 0 || to < n - 2)) {
+            double[] anywhere = match(r, lat, lng, cosLat, 0, n - 2, expected, margin,
+                    speed >= 3 ? heading : Double.NaN);
             if (anywhere[1] <= allowed) best = anywhere;
         }
 
@@ -329,10 +348,17 @@ final class Nav {
         double t = best[2];
         p.offBy = best[1];
         p.offRoute = best[1] > allowed;
-        if (!p.offRoute) lastSegment = seg;
         p.segment = seg;
         double segLen = r.cum[seg + 1] - r.cum[seg];
         p.along = r.cum[seg] + t * segLen;
+        // Don't announce a destination from an adjacent road. Test the lateral
+        // error before committing the segment, so a bad fix cannot move the anchor.
+        if (r.totalDist - p.along < 60 && p.offBy > Math.max(20, accuracy)) p.offRoute = true;
+        if (!p.offRoute) {
+            lastSegment = seg;
+            previousTime = timeMs;
+            previousAlong = p.along;
+        }
         p.snapLat = r.lat[seg] + t * (r.lat[seg + 1] - r.lat[seg]);
         p.snapLng = r.lng[seg] + t * (r.lng[seg + 1] - r.lng[seg]);
         p.snapBearing = Geo.bearing(r.lat[seg], r.lng[seg], r.lat[seg + 1], r.lng[seg + 1]);
@@ -382,6 +408,12 @@ final class Nav {
 
     /** @return {segment index, metres from it, how far along it (0..1)} for the closest segment in the range */
     private static double[] nearest(Route r, double lat, double lng, double cosLat, int from, int to) {
+        return match(r, lat, lng, cosLat, from, to, Double.NaN, 0, Double.NaN);
+    }
+
+    private static double[] match(Route r, double lat, double lng, double cosLat, int from, int to,
+                                  double expected, double margin, double heading) {
+        double bestScore = Double.MAX_VALUE;
         double bestD = Double.MAX_VALUE, bestT = 0;
         int bestI = from;
         final double k = Math.toRadians(1) * Geo.R;
@@ -394,7 +426,19 @@ final class Nav {
             t = Math.max(0, Math.min(1, t));
             double px = ax + t * dx, py = ay + t * dy;
             double d = Math.sqrt(px * px + py * py);
-            if (d < bestD) {
+            // Keep physical distance separate from the ranking penalty. A nearby return
+            // leg must not win merely because a noisy reading is a metre closer to it.
+            double score = d;
+            if (Double.isFinite(expected)) {
+                double delta = Math.abs(r.cum[i] + t * (r.cum[i + 1] - r.cum[i]) - expected);
+                score += Math.min(90, 0.12 * delta + Math.max(0, delta - margin));
+            }
+            if (Double.isFinite(heading) && len2 > 0) {
+                double angle = Math.toRadians(heading);
+                score += 9 * (1 - (dx * Math.sin(angle) + dy * Math.cos(angle)) / Math.sqrt(len2));
+            }
+            if (score < bestScore) {
+                bestScore = score;
                 bestD = d;
                 bestT = t;
                 bestI = i;

@@ -230,6 +230,18 @@ final class Hud {
         if (panel != null) panel.onNav();
     }
 
+    void setStatus(Guidance.State state) {
+        boolean was = navigating;
+        navigating = true;
+        progress = null;
+        icon = null;
+        dist = state.title;
+        text = state.detail;
+        footer = "";
+        if (!was) evaluate();
+        else if (panel != null) panel.onNav();
+    }
+
     /** @param p where the car is on the route, or null when not navigating */
     void setNav(Nav.Progress p) {
         boolean was = navigating;

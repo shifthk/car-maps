@@ -61,9 +61,6 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
     private static final String CHANNEL = "map";
     private static final int NOTIFICATION_ID = 7;
 
-    private static final long MIN_REROUTE_GAP_MS = 8000;
-    private static final int OFF_ROUTE_FIXES = 3;
-    private static final double ARRIVE_M = 35;
     /** Incidents are asked for again after this long, or sooner once the car has moved this far. */
     private static final long INCIDENT_GAP_MS = 10 * 60 * 1000;
     private static final double INCIDENT_MOVE_M = 12000;
@@ -113,7 +110,7 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
     private Nav.Route route;
     /** Every route on offer for the destination; {@link #route} is the chosen one. */
     private List<Nav.Route> routes = new ArrayList<>();
-    private Nav nav;
+    private Guidance guidance;
 
     private List<Router.Incident> incidents = new ArrayList<>();
     private final HashSet<String> warned = new HashSet<>();
@@ -139,9 +136,21 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
     /** Bumped for each destination handed over, so a slow search can't override a newer one. */
     private int linkSeq;
     private long lastRouteRequest;
-    private int offRouteCount;
+    private boolean replacingMissedRoute;
+    private final Runnable gpsWatch = new Runnable() {
+        @Override public void run() {
+            if (!navigating) return;
+            boolean hadFix = guidance.progress() != null;
+            guidance.tick(SystemClock.elapsedRealtime());
+            if (hadFix && guidance.progress() == null) {
+                showStatus();
+                reportToHa();
+            }
+            main.postDelayed(this, 1000);
+        }
+    };
     /** The usual way being followed (the rest of it, as of the last route), or null. */
-    private UsualRoutes.Way usualWay;
+    private Nav.Way usualWay;
     /** Where the car has been since guidance started, for learning the way it went. */
     private final List<double[]> driven = new ArrayList<>();
     /** Which spoken prompts have been given for the coming turn: 0 none, 1 the early one, 2 the final one. */
@@ -153,7 +162,8 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
         @Override
         public void run() {
             main.postDelayed(this, TRAFFIC_REFRESH_MS);
-            if (navigating && route != null && route.traffic && !routePending && offRouteCount == 0) {
+            if (navigating && route != null && route.traffic && !routePending
+                    && guidance.state() == Guidance.State.TRACKING) {
                 requestRoute(true);
             }
         }
@@ -309,7 +319,7 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
                 locations.requestLocationUpdates(provider, 1000L, 0f, this, Looper.getMainLooper());
                 used.append(used.length() > 0 ? ", " : "").append(provider);
                 Location known = locations.getLastKnownLocation(provider);
-                if (known != null && (last == null || known.getTime() > last.getTime())) last = known;
+                if (fresh(known, SystemClock.elapsedRealtime()) && (last == null || stamp(known) > stamp(last))) last = known;
             } catch (RuntimeException e) {
                 Log.w(TAG, "Provider " + provider + " unavailable", e);
             }
@@ -322,12 +332,26 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
         }
     }
 
+    private static long stamp(Location l) {
+        return l.getElapsedRealtimeNanos() / 1_000_000L;
+    }
+
+    private static boolean fresh(Location l, long now) {
+        return l != null && Guidance.usable(now, stamp(l), l.getAccuracy());
+    }
+
+    private boolean feed(Location l, long now) {
+        return l != null && guidance.fix(now, stamp(l), l.getLatitude(), l.getLongitude(), l.getAccuracy(),
+                l.hasSpeed() ? l.getSpeed() : -1, l.hasBearing() ? l.getBearing() : Double.NaN);
+    }
+
     @Override
     public void onLocationChanged(Location l) {
         boolean gps = LocationManager.GPS_PROVIDER.equals(l.getProvider());
         long now = SystemClock.elapsedRealtime();
+        if (!fresh(l, now) || (last != null && stamp(l) <= stamp(last))) return;
         // Once the satellites are giving positions, ignore the rougher network ones.
-        if (gps) lastGpsAt = now;
+        if (gps) lastGpsAt = stamp(l);
         else if (lastGpsAt != 0 && now - lastGpsAt < 10000) return;
         last = l;
         gpsStatus = String.format(Locale.US, "%s fix, accurate to %.0f m", l.getProvider(), l.getAccuracy());
@@ -337,22 +361,19 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
 
         double lat = l.getLatitude(), lng = l.getLongitude();
         hud.setCar(lat, lng, (float) bearing);
-        if (navigating && nav != null) {
+        if (navigating && feed(l, now)) {
             if (gps && (!l.hasAccuracy() || l.getAccuracy() <= 40f) && driven.size() < 20000) {
                 double[] prev = driven.isEmpty() ? null : driven.get(driven.size() - 1);
                 if (prev == null || Geo.dist(prev[0], prev[1], lat, lng) >= 20) driven.add(new double[]{lat, lng});
             }
-            Nav.Progress p = nav.update(lat, lng, l.hasAccuracy() ? l.getAccuracy() : 0f);
-            if (p.offRoute) {
-                offRouteCount++;
-            } else {
+            Nav.Progress p = guidance.progress();
+            if (!p.offRoute) {
                 // On the route: show the car on the road, pointing along it.
-                offRouteCount = 0;
                 lat = p.snapLat;
                 lng = p.snapLng;
                 if (moving || !l.hasSpeed()) bearing = p.snapBearing;
             }
-            if (!p.offRoute && p.remainDist < ARRIVE_M) {
+            if (guidance.state() == Guidance.State.ARRIVED) {
                 window.setCar(lat, lng, bearing);
                 say("You have arrived");
                 String name = dest == null ? "" : dest.name;
@@ -362,12 +383,18 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
                 reportToHa();
                 return;
             }
+            if (routePending && replacingMissedRoute && !p.offRoute) {
+                // Already back on course. Ignore the late response from the detour.
+                routeSeq++;
+                routePending = false;
+                guidance.cancelRequest();
+            }
+            if (!routePending && guidance.needsRoute(now) && now - lastRouteRequest >= 8000) {
+                requestRoute(false);
+            }
             showProgress(p);
             speakFor(p, l.hasSpeed() ? l.getSpeed() : 0f);
             warnIncidents(p);
-            if (!routePending && offRouteCount >= OFF_ROUTE_FIXES && now - lastRouteRequest > MIN_REROUTE_GAP_MS) {
-                requestRoute(false);
-            }
         }
         window.setCar(lat, lng, bearing);
         checkIncidents(l);
@@ -586,12 +613,13 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
             }
             return;
         }
-        nav = new Nav(route);
+        guidance = new Guidance(route);
         navigating = true;
-        offRouteCount = 0;
+        main.removeCallbacks(gpsWatch);
+        main.postDelayed(gpsWatch, 1000);
         usualWay = route.usual;
         driven.clear();
-        if (last != null) driven.add(new double[]{last.getLatitude(), last.getLongitude()});
+        if (fresh(last, SystemClock.elapsedRealtime())) driven.add(new double[]{last.getLatitude(), last.getLongitude()});
         spokenStep = -1;
         spokenStage = 0;
         main.removeCallbacks(trafficRefresh);
@@ -601,9 +629,8 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
         hud.setRoute(route);
         matchIncidents();
         Location l = last;
-        if (l != null) {
-            showProgress(nav.update(l.getLatitude(), l.getLongitude(), l.hasAccuracy() ? l.getAccuracy() : 0f));
-        }
+        if (feed(l, SystemClock.elapsedRealtime())) showProgress(guidance.progress());
+        else showStatus();
         say("Starting route to " + dest.name + ". "
                 + Geo.duration(route.durationSec).replace(" h ", " hours ").replace("min", "minutes") + ".");
         reportToHa();
@@ -655,7 +682,8 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
         routeSeq++;
         routePending = false;
         navigating = false;
-        nav = null;
+        guidance = null;
+        main.removeCallbacks(gpsWatch);
         usualWay = null;
         driven.clear();
         main.removeCallbacks(trafficRefresh);
@@ -740,12 +768,21 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
         final Router.Dest to = dest;
         final Location from = last;
         if (to == null) return;
-        if (from == null) {
+        if (!fresh(from, SystemClock.elapsedRealtime())) {
+            if (navigating) {
+                guidance.tick(SystemClock.elapsedRealtime());
+                showStatus();
+                return;
+            }
+            // A result requested for a previous destination must not start this trip.
+            routeSeq++;
+            routePending = false;
             routeOnFix = true;
             window.showOffer("Waiting for GPS", hasLocationPermission()
                     ? "Tap Start once the car has a position." : "Allow location in the Car Maps app first.");
             return;
         }
+        routeOnFix = false;
         final int seq = ++routeSeq;
         final boolean tolls = prefs.avoidTolls(), highways = prefs.avoidHighways();
         final String key = prefs.tomtomKey();
@@ -753,7 +790,7 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
         final int others = !navigating && !refresh ? 2 : 0;
         // The way the driver usually goes: looked up before setting off; while driving, the rest of the
         // one being followed, as long as the car is still on it.
-        UsualRoutes.Way way = null;
+        Nav.Way way = null;
         if (prefs.usualRoutes()) {
             if (!navigating) {
                 way = UsualRoutes.get(this).find(from.getLatitude(), from.getLongitude(), to.lat, to.lng);
@@ -762,10 +799,12 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
                 if (way == null) usualWay = null;   // gone another way: the router's choice from here
             }
         }
-        final UsualRoutes.Way along = way;
+        final Nav.Way along = way;
         final boolean driving = navigating;
         routePending = true;
         lastRouteRequest = SystemClock.elapsedRealtime();
+        replacingMissedRoute = navigating && !refresh && guidance.offRoute();
+        if (navigating && !refresh) guidance.requested(lastRouteRequest);
         io.execute(() -> {
             try {
                 Nav.Route usual = null;
@@ -796,7 +835,10 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
                     if (seq != routeSeq) return;
                     routePending = false;
                     startWhenRouted = false;
-                    // While driving, keep following the route we have; only a first request reports the failure.
+                    if (navigating && !refresh) {
+                        guidance.requestFailed(SystemClock.elapsedRealtime());
+                        if (guidance.offRoute()) showStatus();
+                    }
                     if (!navigating) window.showOffer("Couldn't get a route", friendly(e) + " Tap Start to try again.");
                 });
             }
@@ -808,7 +850,7 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
         routePending = false;
         // A traffic re-check that had to fall back to the router without traffic tells us nothing new,
         // and one that arrives after the car has left the route is already out of date.
-        if (refresh && navigating && (!found.traffic || offRouteCount > 0)) return;
+        if (refresh && navigating && (!found.traffic || guidance.state() != Guidance.State.TRACKING)) return;
         route = found;
         if (!navigating) {
             routes = all;
@@ -824,8 +866,7 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
         routes = new ArrayList<>();
         routes.add(found);
         // A new route while driving: carry straight on with it.
-        nav = new Nav(found);
-        offRouteCount = 0;
+        guidance = new Guidance(found);
         int stage = spokenStage;
         spokenStep = -1;
         spokenStage = 0;
@@ -833,29 +874,39 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
         hud.setRoute(found);
         matchIncidents();
         Location l = last;
-        if (l != null) {
-            Nav.Progress p = nav.update(l.getLatitude(), l.getLongitude(), l.hasAccuracy() ? l.getAccuracy() : 0f);
+        if (feed(l, SystemClock.elapsedRealtime())) {
+            Nav.Progress p = guidance.progress();
             // The same turn is still coming up on the re-checked route: don't announce it a second time.
             if (refresh && !p.spoken.isEmpty() && p.spoken.equals(spokenText)) {
                 spokenStep = p.stepIndex + 1;
                 spokenStage = stage;
             }
             showProgress(p);
-        }
+        } else showStatus();
+    }
+
+    private void showStatus() {
+        Guidance.State state = guidance.state();
+        if (state == Guidance.State.LOST) gpsStatus = state.title;
+        window.setSpeed(0, false);
+        window.setLanes(null);
+        lastProgress = null;
+        hud.setStatus(state);
+        window.showTurn(null, state.title, state.detail);
     }
 
     private void showProgress(Nav.Progress p) {
+        if (p.offRoute) {
+            showStatus();
+            return;
+        }
         Location l = last;
         float kmh = l != null && l.hasSpeed() ? l.getSpeed() * 3.6f : 0f;
         p.over = p.speedLimit > 0 && kmh > p.speedLimit + 3;
-        window.setSpeed(p.offRoute ? 0 : p.speedLimit, p.over);
-        window.setLanes(p.offRoute ? null : p.lanes);
+        window.setSpeed(p.speedLimit, p.over);
+        window.setLanes(p.lanes);
         hud.setNav(p);
         lastProgress = p;
-        if (p.offRoute) {
-            window.showTurn(null, "Rerouting…", "Finding a new route");
-            return;
-        }
         String title = Geo.distance(p.distToManeuver) + "  ·  " + p.text;
         String sub = Geo.clock(p.eta) + " arrival  ·  " + Geo.duration(p.remainSec) + "  ·  " + Geo.distance(p.remainDist);
         window.showTurn(Maneuvers.of(p.maneuver), title, sub);
@@ -928,6 +979,8 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
         double finalAt = Math.max(60, speed * 6);          // about six seconds out
         double earlyAt = Math.max(350, speed * 22);        // about twenty seconds out
         if (spokenStage < 2 && p.distToManeuver <= finalAt) {
+            // Only the confirmed arrival path should announce arrival.
+            if ("DESTINATION".equals(p.maneuver)) return;
             spokenStage = 2;
             say(p.spoken);
         } else if (spokenStage < 1 && p.distToManeuver <= earlyAt && p.distToManeuver > finalAt * 1.8) {
