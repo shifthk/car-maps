@@ -16,7 +16,7 @@ java {
 sourceSets.main {
     java.srcDir("../app/src/main/java")
     java.include("com/carmaps/Nav.java", "com/carmaps/Geo.java", "com/carmaps/Guidance.java",
-        "com/carmaps/JourneySimulator.java", "com/carmaps/Replay.java")
+        "com/carmaps/JourneySimulator.java", "com/carmaps/Replay.java", "com/carmaps/RegionBuilder.java")
 }
 
 dependencies {

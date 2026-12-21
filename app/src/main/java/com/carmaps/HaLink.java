@@ -273,6 +273,32 @@ final class HaLink {
         }
     }
 
+    double sensor(String entity) {
+        if(!running || !entity.matches("sensor[.][a-z0-9_]+")) return Double.NaN;
+        try {
+            HttpUrl url=base();
+            if(url==null) return Double.NaN;
+            JSONObject o=new JSONObject(call(new Request.Builder().url(url.newBuilder()
+                    .encodedPath("/api/states/"+entity).build()).get()));
+            String stamp=o.optString("last_updated");
+            long age=System.currentTimeMillis()-java.time.Instant.parse(stamp).toEpochMilli();
+            if(age<0 || age>900000) return Double.NaN;
+            return Double.parseDouble(o.getString("state"));
+        } catch(Exception ignored) {return Double.NaN;}
+    }
+
+    void parking(Router.Dest d) {
+        if(!running || !prefs.option("parkingShare") || d==null) return;
+        sender.execute(()-> {
+            if(!running || !prefs.option("parkingShare")) return;
+            try {
+                post("/api/events/car_maps_parked",new JSONObject().put("device_id",prefs.haDeviceId())
+                        .put("latitude",d.lat).put("longitude",d.lng).put("at",prefs.time("parkingAt"))
+                        .put("walk","https://www.google.com/maps/dir/?api=1&travelmode=walking&destination="+d.lat+","+d.lng));
+            } catch(Exception ignored) { eventStatus="Parking update unavailable"; }
+        });
+    }
+
     private HttpUrl base() throws IOException {
         dev.claudedrive.Prefs claude = new dev.claudedrive.Prefs(context);
         String url = claude.getHomeAssistantUrl(), token = claude.getHomeAssistantToken();

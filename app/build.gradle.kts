@@ -14,19 +14,27 @@ android {
         applicationId = "com.carmaps"
         minSdk = 29
         targetSdk = 34
-        versionCode = 33
-        versionName = "4.0-preview"
+        versionCode = 34
+        versionName = "5.0-preview"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
     }
 
+    val releaseStore = providers.environmentVariable("CAR_MAPS_STORE").orNull
+    if (!releaseStore.isNullOrBlank()) {
+        signingConfigs.create("distribution") {
+            storeFile = file(releaseStore)
+            storePassword = providers.environmentVariable("CAR_MAPS_STORE_PASSWORD").get()
+            keyAlias = providers.environmentVariable("CAR_MAPS_ALIAS").getOrElse("car-maps")
+            keyPassword = providers.environmentVariable("CAR_MAPS_KEY_PASSWORD").getOrElse(storePassword!!)
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Sideload-only app: sign release with the debug key so it installs without extra setup.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("distribution")
         }
     }
 

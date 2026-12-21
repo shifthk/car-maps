@@ -63,7 +63,7 @@ final class TileMap extends View {
     private static final int TILE = 256;
     private static final int MIN_ZOOM = 2, MAX_ZOOM = 19;
     private static final long KEEP_MS = 14L * 24 * 60 * 60 * 1000;
-    private static final long DISK_LIMIT = 150L * 1024 * 1024, DISK_TARGET = 100L * 1024 * 1024;
+
     private static final long GLIDE_MS = 1000;
     /** TomTom's traffic flow tiles: see-through, coloured by how slow each road is against its free flow. */
     private static final String TRAFFIC = "https://api.tomtom.com/traffic/map/4/tile/flow/relative0/";
@@ -634,7 +634,7 @@ final class TileMap extends View {
     protected void onDraw(Canvas c) {
         int w = getWidth(), h = getHeight();
         if (w == 0 || h == 0) return;
-        boolean tomtom = mapKey != null && SystemClock.elapsedRealtime() >= mapBlockedUntil;
+        boolean tomtom = !Region.local && mapKey != null && SystemClock.elapsedRealtime() >= mapBlockedUntil;
         if (!hudStyle) c.drawColor(dark ? 0xFF1B1F24 : 0xFFE8E6E1);
         // TomTom has a night map of its own; OpenStreetMap's tiles are recoloured instead.
         prefix = hudStyle ? (tomtom ? "hn/" : "h/") : tomtom ? (dark ? "n/" : "m/") : "";
@@ -683,7 +683,9 @@ final class TileMap extends View {
 
         int turnedBack = c.save();
         c.rotate(-rotation, ax, ay);
-        for (int ty = y0; ty <= y1; ty++) {
+        if (Region.local) {
+            drawLocal(c,world,reachX,reachY);
+        } else for (int ty = y0; ty <= y1; ty++) {
             for (int tx = x0; tx <= x1; tx++) {
                 int wrapped = ((tx % n) + n) % n;
                 float left = (float) ((tx / (double) n - cx) * world + ax);
@@ -731,7 +733,7 @@ final class TileMap extends View {
         paint.setTextSize(11 * density);
         paint.setTextAlign(Paint.Align.RIGHT);
         paint.setColor(dark ? 0xB0000000 : 0xB0FFFFFF);
-        String credit = !prefix.isEmpty() ? "© TomTom" : trafficKey == null ? "© OpenStreetMap contributors"
+        String credit = Region.local ? "Local · © OpenStreetMap contributors" : !prefix.isEmpty() ? "© TomTom" : trafficKey == null ? "© OpenStreetMap contributors"
                 : "© OpenStreetMap contributors · traffic © TomTom";
         float tw = paint.measureText(credit);
         c.drawRect(w - tw - 10 * density, h - 18 * density, w, h, paint);
@@ -743,6 +745,28 @@ final class TileMap extends View {
     }
 
     /** Small round markers: red for crashes and closures, orange for roadworks, yellow for the rest. */
+    private final Paint roadPaint=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private void drawLocal(Canvas c,double world,double rx,double ry) {
+        Region r=Region.get();
+        if (r==null) return;
+        roadPaint.setStrokeWidth(3*getResources().getDisplayMetrics().density);
+        roadPaint.setTextSize(14*getResources().getDisplayMetrics().density);
+        for(int i=0;i<r.lat.length;i++){
+            float x=(float)((r.x[i]-cx)*world), y=(float)((r.y[i]-cy)*world);
+            for(Region.Edge edge:r.roads.get(i)){
+                int j=edge.to();
+                float u=(float)((r.x[j]-cx)*world), v=(float)((r.y[j]-cy)*world);
+                if(Math.min(x,u)>rx || Math.max(x,u)<-rx || Math.min(y,v)>ry || Math.max(y,v)<-ry) continue;
+                roadPaint.setColor(hudStyle || dark ? 0xFF768B9C : 0xFFA2ACB6);
+                c.drawLine(x+ax,y+ay,u+ax,v+ay,roadPaint);
+                if(!hudStyle && Math.hypot(x-u,y-v)>roadPaint.measureText(edge.road())+55 && i<j){
+                    roadPaint.setColor(dark?0xFFFFFFFF:0xFF374456);
+                    c.drawText(edge.road(),ax+(x+u)/2,ay+(y+v)/2-6,roadPaint);
+                }
+            }
+        }
+    }
+
     private void drawIncidents(Canvas c, double world) {
         double[] xs = incX, ys = incY;
         int[] cat = incCat;
@@ -1120,11 +1144,12 @@ final class TileMap extends View {
             collect(dir, files);
             long total = 0;
             for (File f : files) total += f.length();
-            if (total <= DISK_LIMIT) return;
+            long limit = new Prefs(getContext()).number("diskMB",150)*1024L*1024;
+            if (total <= limit) return;
             File[] sorted = files.toArray(new File[0]);
             Arrays.sort(sorted, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
             for (File f : sorted) {
-                if (total <= DISK_TARGET) break;
+                if (total <= limit*8/10) break;
                 total -= f.length();
                 f.delete();
             }

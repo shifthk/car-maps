@@ -106,6 +106,17 @@ final class MapWindow implements TileMap.Listener {
     private final TextView barTitle, barSub, barButton;
     private Runnable barAction;
 
+    private View sideButtons, leftButtons;
+    private int mode = -1, lastZoom;
+    private long manuallyZoomed;
+    private LinearLayout proposal;
+    private final Runnable hideTools = this::hideTools;
+    private void hideTools() {
+        if (guiding && !prefs.option("keepTools")) {
+            leftButtons.setVisibility(View.INVISIBLE);
+            sideButtons.setVisibility(View.INVISIBLE);
+        }
+    }
     private boolean collapsed;
     private boolean focused;
     private boolean added;
@@ -222,20 +233,22 @@ final class MapWindow implements TileMap.Listener {
 
         // Right: where the map looks. Left: how it behaves.
         LinearLayout side = new LinearLayout(ui);
+        sideButtons = side;
         side.setOrientation(LinearLayout.VERTICAL);
         recenter = roundButton("◎", v -> {
             map.setFollow(true);
             updateRecenter();
         });
         side.addView(recenter);
-        side.addView(roundButton("+", v -> map.zoomBy(1)));
-        side.addView(roundButton("−", v -> map.zoomBy(-1)));
+        side.addView(roundButton("+", v -> manualZoom(1)));
+        side.addView(roundButton("−", v -> manualZoom(-1)));
         FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END | Gravity.BOTTOM);
         slp.setMargins(0, 0, dp(10), dp(26));
         middle.addView(side, slp);
 
         LinearLayout left = new LinearLayout(ui);
+        leftButtons = left;
         left.setOrientation(LinearLayout.VERTICAL);
         // North up, or turned so the way ahead is up while following the car. Once the map has been
         // turned by hand, it points north and a tap puts north back at the top.
@@ -344,6 +357,10 @@ final class MapWindow implements TileMap.Listener {
             if (barAction != null) barAction.run();
         });
         bar.addView(barButton, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)));
+        proposal = new LinearLayout(ui);
+        proposal.setBackgroundColor(0xFF133651);
+        proposal.setVisibility(View.GONE);
+        content.addView(proposal);
         bar.setVisibility(View.GONE);
         content.addView(bar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -428,7 +445,55 @@ final class MapWindow implements TileMap.Listener {
     }
 
     /** Settings changed. */
+    void proposal(String title, Runnable accept, Runnable reject) {
+        proposal.removeAllViews();
+        if (title == null) { proposal.setVisibility(View.GONE); return; }
+        TextView label = label(15,true);
+        label.setText(title);
+        label.setPadding(dp(12),dp(6),dp(6),dp(6));
+        proposal.addView(label,new LinearLayout.LayoutParams(0,-2,1));
+        proposal.addView(action("Switch",accept),new LinearLayout.LayoutParams(-2,-2));
+        proposal.addView(action("Keep",reject),new LinearLayout.LayoutParams(-2,-2));
+        proposal.setVisibility(View.VISIBLE);
+    }
+
+    private void manualZoom(double steps) {
+        manuallyZoomed = android.os.SystemClock.elapsedRealtime()+30000;
+        map.zoomBy(steps);
+        lastZoom = 0;
+        tools();
+    }
+
+    private void tools() {
+        main.removeCallbacks(hideTools);
+        sideButtons.setVisibility(View.VISIBLE);
+        leftButtons.setVisibility(View.VISIBLE);
+        if (guiding) main.postDelayed(hideTools, 6500);
+    }
+
+    void adapt(Nav.Progress p) {
+        if (!guiding) return;
+        if (map.isFollowing() && !prefs.option("fixedZoom") && android.os.SystemClock.elapsedRealtime()>manuallyZoomed) {
+            int next = DriveLogic.zoom(p.distToManeuver,p.speedKmh);
+            if (next!=lastZoom) { lastZoom=next; map.setZoom(next); }
+        }
+        int selected=prefs.number("windowMode",0);
+        if (selected==4) selected=p.distToManeuver<220 ? 2 : p.cruise ? 1 : 0;
+        mode(selected);
+    }
+
+    private void mode(int next) {
+        if (next==mode) return;
+        mode=next;
+        if (mode==3) collapsed=true;
+        else collapsed=prefs.collapsed();
+        apply();
+        update();
+    }
+
     void refresh() {
+        tools();
+        if (guiding) mode(prefs.number("windowMode",0)==4?0:prefs.number("windowMode",0));
         map.setHeadingUp(prefs.headingUp());
         updateCompass();
         refreshSaved();
@@ -574,6 +639,9 @@ final class MapWindow implements TileMap.Listener {
     /** Guidance started or ended: while guiding, the map stays on the car, zoomed in. */
     void setGuiding(boolean on) {
         guiding = on;
+        lastZoom = 0;
+        mode(on ? Math.min(3,prefs.number("windowMode",0)==4?0:prefs.number("windowMode",0)) : -1);
+        tools();
         hideResults();
         refreshSaved();
         icon.setActive(on);
@@ -592,6 +660,9 @@ final class MapWindow implements TileMap.Listener {
 
     @Override
     public void onUserMoved() {
+        manuallyZoomed=android.os.SystemClock.elapsedRealtime()+30000;
+        lastZoom=0;
+        tools();
         updateRecenter();
     }
 
@@ -604,6 +675,7 @@ final class MapWindow implements TileMap.Listener {
 
     @Override
     public void onTap() {
+        tools();
         hideResults();
         setFocused(false);
     }
@@ -977,6 +1049,9 @@ final class MapWindow implements TileMap.Listener {
 
     /** Works out the window from the map's position: when hidden, the window is just the button, in the same spot. */
     private void apply() {
+        frame.setVisibility(mode==3 ? View.INVISIBLE : View.VISIBLE);
+        if (mode==3) lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        else lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         content.setVisibility(collapsed ? View.GONE : View.VISIBLE);
         grip.setVisibility(collapsed ? View.GONE : View.VISIBLE);
         FrameLayout.LayoutParams ilp = (FrameLayout.LayoutParams) icon.getLayoutParams();
@@ -994,10 +1069,10 @@ final class MapWindow implements TileMap.Listener {
             lp.x = Math.max(0, Math.min(screenW - iconSize, cx - iconSize / 2));
             lp.y = Math.max(0, Math.min(screenH - iconSize, cy - iconSize / 2));
         } else {
-            lp.width = w;
-            lp.height = h;
-            lp.x = x;
-            lp.y = y;
+            lp.width = mode==2 ? Math.min(screenW,Math.max(w,screenW*4/5)) : w;
+            lp.height = mode==2 ? Math.min(screenH,Math.max(h,screenH*9/10)) : mode==1 ? Math.min(h,dp(248)) : h;
+            lp.x = Math.max(0,x+w-lp.width);
+            lp.y = Math.min(y,screenH-lp.height);
         }
     }
 

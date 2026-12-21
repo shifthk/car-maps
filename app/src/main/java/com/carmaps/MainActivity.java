@@ -59,8 +59,7 @@ public class MainActivity extends Activity {
     private static final int ACCENT = 0xFF4C9BFF, PRIMARY = 0xFF1A73E8, SECONDARY = 0xFF2B323A;
     private static final int GOOD = 0xFF34C77B, WARN = 0xFFF2B33D, OFF = 0xFF5A6470;
 
-    private static final String[] TABS = {"Overview", "Claude", "Home Assistant", "Map and directions", "Traffic (TomTom)",
-            "Head-up display", "Spotify", "About"};
+    private static final String[] TABS = {"Driving","Display","Assistant","Vehicle","Advanced"};
 
     private Prefs prefs;
     private Updater updater;
@@ -91,14 +90,16 @@ public class MainActivity extends Activity {
         Usage.init(this);
         getWindow().getDecorView().setBackgroundColor(BG);
 
+        new Thread(()->Region.load(getFilesDir())).start();
         buildOverview();
-        buildClaude();
-        buildHomeAssistant();
         buildMap();
-        buildTraffic();
         buildHud();
+        buildClaude();
         buildSpotify();
+        buildVehicle();
+        buildHomeAssistant();
         buildAbout();
+        buildTraffic();
 
         boolean wide = getResources().getConfiguration().screenWidthDp >= 720;
         LinearLayout shell = new LinearLayout(this);
@@ -180,7 +181,11 @@ public class MainActivity extends Activity {
             }
         });
 
-        showTab(Math.max(0, Math.min(TABS.length - 1, prefs.settingsTab())));
+        showTab(Math.max(0,Math.min(TABS.length-1,getIntent().getIntExtra("tab",prefs.settingsTab()))));
+        if(!prefs.option("onboarded")) {
+            prefs.option("onboarded",true);
+            setup(0);
+        }
         updater.autoCheck();
 
         // Opening the app puts the floating button on the screen.
@@ -206,7 +211,7 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------------ the pages
 
     private void buildOverview() {
-        newPage("Overview");
+        newPage("Driving");
 
         // The floating map: what it's doing and the one button that matters.
         section(null);
@@ -241,6 +246,14 @@ public class MainActivity extends Activity {
             tint(dot, on ? GOOD : OFF);
             startStop.setText(on ? "Stop the floating map" : "Start the floating map");
         });
+
+        section("Plan a journey");
+        padded(button("Build a multi-stop trip",true,v->Itinerary.edit(this,prefs,Itinerary.read(prefs))));
+        padded(button("End active guidance",false,v->toast(MapService.tripCommand("stop"))));
+        statusRow("Current trip",()->MapService.tripStatus,s->OFF);
+        statusRow("Weather",()->MapService.weatherStatus,s->OFF);
+        padded(button("Preview next appointment",false,v->appointment()));
+        padded(button("Set up Car Maps",false,v->setup(0)));
 
         // Permissions still needed, only while some are.
         LinearLayout perms = section("Needs your permission");
@@ -279,7 +292,10 @@ public class MainActivity extends Activity {
         });
 
         // How each part is doing.
-        section("Status");
+    }
+
+    private void diagnostics() {
+        section("Diagnostics");
         statusRow("Route", () -> MapService.routeStatus, s -> OFF);
         statusRow("Guidance", () -> MapService.guideStatus, s -> OFF);
         statusRow("EV", () -> MapService.evStatus, s -> OFF);
@@ -294,13 +310,15 @@ public class MainActivity extends Activity {
     }
 
     private void buildClaude() {
-        newPage("Claude");
+        newPage("Assistant");
         pageNote("Your voice assistant, on the floating map's round button. Hold the button to ask, or say "
                 + "\"Hey Claude\" if that's switched on. While Claude is listening or talking, tap the button to "
                 + "finish or stop. It can navigate here in Car Maps, check the car, search the web, play Spotify "
                 + "and control your Home Assistant.");
 
-        section(null);
+        section("Calendar and speech");
+        padded(button("Allow calendar access for trip previews",false,v->requestPermissions(new String[]{Manifest.permission.READ_CALENDAR},52)));
+        choice("Spoken detail",new String[]{"Quiet","Balanced","Detailed"},prefs.number("speech",1),i->prefs.numberSet("speech",i));
         statusRow("Claude", this::claudeStatus, s -> s.startsWith("On") ? GOOD
                 : s.startsWith("Not signed") ? OFF : WARN);
         padded(button("Open Claude's settings", true, v ->
@@ -313,12 +331,13 @@ public class MainActivity extends Activity {
     }
 
     private void buildHomeAssistant() {
-        newPage("Home Assistant");
+        section("Home Assistant");
         pageNote("Shares where the car is and the trip it's on with your Home Assistant, and takes destinations "
                 + "sent from there: from a dashboard, an automation or Assist. Needs the Car Maps integration "
                 + "in Home Assistant.");
 
         section(null);
+        option("parkingShare","Share saved parking","Send parking time, coordinates and a walking link to your connected Home Assistant");
         option("homeEvents", "Home arrival events", "Report a ten-minute ETA and approach to saved Home. No door is controlled directly.");
         statusRow("Link", () -> HaLink.status, s -> s.startsWith("Connected") ? GOOD
                 : s.equals("Off") ? OFF : WARN);
@@ -352,7 +371,13 @@ public class MainActivity extends Activity {
     }
 
     private void buildMap() {
-        newPage("Map and directions");
+        section("Route changes");
+        option("autoSwitch","Change routes automatically","Off by default. Otherwise tap Switch or say “switch routes” to accept an offer.");
+        slider("Minimum saving",1,15,prefs.number("saving",3)," min",v->prefs.numberSet("saving",v));
+        option("weather","Weather along the route","Send rounded midpoint and destination coordinates to Open-Meteo every 15 minutes. Current conditions only.");
+        option("speedWarn","Speed warnings","Show speed-limit reductions and overspeed alerts where limits are available.");
+        option("cameras","Camera and section alerts","Uses imported points only. Check local restrictions before enabling.");
+        option("alertSound","Speak speed and camera alerts","Requires spoken directions.");
 
         section("Map");
         choice("Map colours", new String[]{"Light", "Dark", "Dark from sunset to sunrise",
@@ -368,6 +393,7 @@ public class MainActivity extends Activity {
         section("Trip recovery");
         option("cacheRoutes", "Keep recent routes offline", "Eight started routes for seven days. Only previously viewed map tiles are cached.");
         option("preferSaved", "Prefer saved routes", "When a matching route is cached, preview it without asking a router. Live traffic will be unavailable.");
+        option("autoResume","Restart interrupted guidance","Requires unfinished trips. Restarts after a fresh position within two hours of the last journey update.");
         option("resume", "Offer unfinished trips", "Suggest interrupted destinations for 24 hours");
         option("predict", "Suggest familiar trips", "After two matching trips in the same departure time slot");
         option("park", "Remember likely parking", "After driving and then stopping for three minutes outside guidance");
@@ -378,14 +404,6 @@ public class MainActivity extends Activity {
             changed();
             toast("Trip history cleared");
         }));
-        section("Electric vehicle");
-        option("ev", "Estimate charge at arrival", "Use a vehicle reading if available. Otherwise set departure charge before each trip.");
-        slider("Manual departure charge", 0, 100, prefs.number("departure", 80), "%", v -> prefs.numberSet("departure", v));
-        slider("Usable capacity", 20, 160, prefs.number("capacity", 75), " kWh", v -> prefs.numberSet("capacity", v));
-        slider("Average consumption", 8, 45, prefs.number("usage", 20), " kWh/100 km", v -> prefs.numberSet("usage", v));
-        slider("Arrival reserve", 5, 40, prefs.number("reserve", 15), "%", v -> prefs.numberSet("reserve", v));
-        rowNote("Estimates assume constant consumption. Check the car's range and verify charging access and availability.");
-
         section("Your usual routes");
         toggle("Learn and use my usual routes", "Each route you follow to the end is remembered. Next time you go "
                 + "there from along the way, it's offered first.", prefs.usualRoutes(), prefs::setUsualRoutes);
@@ -401,6 +419,10 @@ public class MainActivity extends Activity {
         }));
 
         section("Floating window");
+        choice("During guidance",new String[]{"Standard","Compact","Expanded","HUD and voice only","Automatic"},prefs.number("windowMode",0),i->prefs.numberSet("windowMode",i));
+        option("wheel","Use vehicle speed during GPS gaps","Update estimated turn distance for up to ten seconds on supported cars");
+        option("fixedZoom","Keep manual zoom","When off, zoom follows speed and distance to the next turn");
+        option("keepTools","Always show map controls","Otherwise tap the map to reveal them");
         toggle("Start with the car", "Opens the floating map when the car starts (needs location all the time)",
                 prefs.startOnBoot(), prefs::setStartOnBoot);
         padded(button("Put the map back in its starting place", false, v ->
@@ -408,7 +430,7 @@ public class MainActivity extends Activity {
     }
 
     private void buildTraffic() {
-        newPage("Traffic (TomTom)");
+        section("TomTom traffic and usage");
         pageNote("Without a key, the map, search and routes come from OpenStreetMap, which has no traffic. "
                 + "With a free TomTom key, all three come from TomTom instead: its map with traffic colours, its "
                 + "place search, and routes and arrival times that allow for traffic, re-checked every few "
@@ -451,14 +473,15 @@ public class MainActivity extends Activity {
     }
 
     private void buildHud() {
-        newPage("Head-up display");
+        newPage("Display");
 
         section("Head-up display");
         toggle("Use the HUD", "Directions and the mini map while following a route", prefs.hud(), prefs::setHud);
         toggle("Mini map of the route ahead", null, prefs.hudMap(), prefs::setHudMap);
         slider("Brightness", 20, 100, prefs.hudOpacity(), "%", prefs::setHudOpacity);
         slider("Mini map opacity", 15, 100, prefs.number("mapAlpha", 100), "%", v -> prefs.numberSet("mapAlpha", v));
-        option("minimal", "Minimal HUD", "Keep the turn and lane arrows. Hide the footer and mini map.");
+        choice("Layout",new String[]{"Navigation","Minimal","Cruise"},prefs.number("layout",prefs.option("minimal")?1:0),i->prefs.numberSet("layout",i));
+        option("autoLight","Adapt to ambient light","Uses the light sensor when available. The brightness slider sets the maximum.");
         option("cruise", "Simplify at cruising speed", "Above 85 km/h when the next turn is over 1.5 km away");
         padded(button("Show a sample on the HUD for 20 seconds", false, v -> {
             if (!MapService.running) {
@@ -475,7 +498,7 @@ public class MainActivity extends Activity {
             if (hudLayout != null) hudLayout.reload();
         });
         slider("Empty circle in the middle of the map", 0, 100, prefs.hudHole(), "%", prefs::setHudHole);
-        rowNote("The circle leaves room for the car's speed readout. Now playing needs the Spotify tab set up.");
+        rowNote("The circle leaves room for the car's speed readout. Now playing needs Spotify set up in Assistant.");
 
         section("Panel layout");
         rowNote("Drag a box to move it, drag its corner square to resize it. The HUD follows while you do, "
@@ -539,9 +562,9 @@ public class MainActivity extends Activity {
     }
 
     private void buildSpotify() {
-        newPage("Spotify");
+        section("Spotify");
         pageNote("Shows what's playing on your Spotify account, on any device, on the HUD while no route is "
-                + "being followed (choose Now playing on Spotify in the Head-up display tab). Car Maps and "
+                + "being followed (choose Now playing on Spotify in Display). Car Maps and "
                 + "Claude Drive share one Spotify sign-in: sign in to either app and the other uses it.");
 
         section("Account");
@@ -598,8 +621,135 @@ public class MainActivity extends Activity {
                 + "different account, add it under the app's User Management.");
     }
 
+    private void setup(int step) {
+        String[] titles={"1 of 3 · Floating map","2 of 3 · Location","3 of 3 · Make it yours"};
+        String[] messages={"Use Allow display over other apps on Driving. This lets the map stay above other apps.",
+            "Allow precise location for guidance. Background access is optional for starting with the car.",
+            "Choose a HUD layout in Display, set up local voice in Assistant and enter battery settings in Vehicle. Privacy-sensitive options start off."};
+        new android.app.AlertDialog.Builder(this).setTitle(titles[step]).setMessage(messages[step])
+            .setNegativeButton("Skip",null).setPositiveButton(step==2?"Done":"Next",(d,i)->{if(step<2)setup(step+1);}).show();
+    }
+
+    private void appointment() {
+        if(checkSelfPermission(Manifest.permission.READ_CALENDAR)!=PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.READ_CALENDAR},52);
+            return;
+        }
+        new android.app.AlertDialog.Builder(this).setMessage("Search for the next calendar address using the selected routing provider?")
+            .setNegativeButton("Cancel",null).setPositiveButton("Preview",(d,i)->toast(MapService.tripCommand("calendar"))).show();
+    }
+
+    private void openFile(int code) {
+        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),code);
+    }
+
+    private void saveFile(int code,String name) {
+        startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType(code==62?"text/plain":"application/json")
+            .putExtra(Intent.EXTRA_TITLE,name),code);
+    }
+
+    private void downloadRegion(String url) {
+        if(!url.startsWith("https://")) {toast("Enter an HTTPS URL");return;}
+        toast("Downloading region");
+        new Thread(()->{
+            try {
+                java.net.HttpURLConnection c=(java.net.HttpURLConnection)new java.net.URL(url).openConnection();
+                c.setConnectTimeout(10000); c.setReadTimeout(30000); c.setInstanceFollowRedirects(false);
+                try(java.io.InputStream in=c.getInputStream()){
+                    Region.install(getFilesDir(),Region.read(in,12000000),true);
+                } finally { c.disconnect(); }
+                runOnUiThread(()->{changed();toast(Region.status);});
+            } catch(Exception e){runOnUiThread(()->toast("Download failed. Check the region URL and format."));}
+        }).start();
+    }
+
+    @Override protected void onActivityResult(int request,int result,Intent data) {
+        super.onActivityResult(request,result,data);
+        if(result!=RESULT_OK || data==null || data.getData()==null || request<61 || request>64)return;
+        Uri file=data.getData();
+        new Thread(()->{
+            try {
+                if(request==61 || request==64) {
+                    try(java.io.InputStream in=getContentResolver().openInputStream(file)){
+                        if(request==61) Region.install(getFilesDir(),Region.read(in,12000000),true);
+                        else prefs.restore(new org.json.JSONObject(Region.read(in,65536)));
+                    }
+                } else {
+                    String content=request==62?"Car Maps "+Updater.currentVersion(this)+"\nAndroid "+Build.VERSION.SDK_INT+
+                        "\nGPS "+MapService.gpsStatus+"\nHUD "+Hud.status+"\nRoute "+MapService.routeStatus+
+                        "\nGuidance "+MapService.guideStatus+"\nEnergy "+MapService.evStatus+"\n":prefs.backup().toString(2);
+                    try(java.io.OutputStream out=getContentResolver().openOutputStream(file,"wt")){
+                        out.write(content.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    }
+                }
+                runOnUiThread(()->{toast("Done");changed();if(request==64)recreate();});
+            } catch(Exception ex){runOnUiThread(()->toast("Could not read or write this file. Check the format."));}
+        }).start();
+    }
+
+    private void buildVehicle() {
+        newPage("Vehicle");
+        section("Energy and charging");
+        statusRow("Battery",()->MapService.evStatus,s->OFF);
+        statusRow("Charging",()->MapService.chargingStatus,s->OFF);
+        option("learnEnergy","Learn average consumption","Use drives of 15 km or more with a measured battery drop of five percentage points or more");
+        slider("Charge target",40,100,prefs.number("target",80),"%",v->prefs.numberSet("target",v));
+        slider("Energy price",0,150,prefs.number("cents",30)," ¢/kWh",v->prefs.numberSet("cents",v));
+        section("Electric vehicle");
+        option("ev", "Estimate charge at arrival", "Use a vehicle reading if available. Otherwise set departure charge before each trip.");
+        slider("Manual departure charge", 0, 100, prefs.number("departure", 80), "%", v -> prefs.numberSet("departure", v));
+        slider("Usable capacity", 20, 160, prefs.number("capacity", 75), " kWh", v -> prefs.numberSet("capacity", v));
+        slider("Average consumption", 8, 45, prefs.number("usage", 20), " kWh/100 km", v -> prefs.numberSet("usage", v));
+        slider("Arrival reserve", 5, 40, prefs.number("reserve", 15), "%", v -> prefs.numberSet("reserve", v));
+        rowNote("Estimates assume constant consumption. Check the car's range and verify charging access and availability.");
+
+
+        section("Charger filters");
+        slider("Minimum power",0,350,prefs.number("minPower",0)," kW",v->prefs.numberSet("minPower",v));
+        slider("Maximum price (0 for any)",0,150,prefs.number("maxPrice",0)," ¢/kWh",v->prefs.numberSet("maxPrice",v));
+        option("availableOnly","Recently reported available","Requires charger data updated within 15 minutes");
+        EditText plug=field("Connector, e.g. CCS2",prefs.value("connector"));
+        EditText network=field("Network",prefs.value("network"));
+        EditText battery=field("Home Assistant battery sensor (%)",prefs.value("socEntity"));
+        EditText power=field("Home Assistant charge power sensor (kW)",prefs.value("powerEntity"));
+        padded(button("Save filters and sensors",false,v->{
+            prefs.value("connector",plug.getText().toString().trim());
+            prefs.value("network",network.getText().toString().trim());
+            prefs.value("socEntity",battery.getText().toString().trim());
+            prefs.value("powerEntity",power.getText().toString().trim());
+            changed(); toast("Saved");
+        }));
+        section("Journey log");
+        option("history","Save trip summaries","Keep up to 40 completed or stopped legs on this device");
+        padded(button("View trip history",false,v->new android.app.AlertDialog.Builder(this).setTitle("Recent trips")
+            .setMessage(prefs.value("history").isEmpty()?"No recorded trips":prefs.value("history")).setPositiveButton("Done",null).show()));
+        statusRow("Parked",()->prefs.place("parked")==null?"No saved position":Geo.duration(Math.max(0,System.currentTimeMillis()-prefs.time("parkingAt"))/1000)+" ago",s->OFF);
+        padded(button("Share walking directions to parked car",false,v->{
+            Router.Dest d=prefs.place("parked");
+            if(d==null){toast("No saved position");return;}
+            startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,
+                    "https://www.google.com/maps/dir/?api=1&travelmode=walking&destination="+d.lat+","+d.lng),"Walking directions"));
+        }));
+    }
+
     private void buildAbout() {
-        newPage("About");
+        newPage("Advanced");
+        section("Routing and storage");
+        choice("Routing provider",new String[]{"Automatic","Valhalla","Local region"},prefs.number("provider",0),i->prefs.numberSet("provider",i));
+        statusRow("Region",()->Region.status,s->OFF);
+        padded(button("Import a region or road alerts",false,v->openFile(61)));
+        EditText url=field("HTTPS region JSON address","");
+        padded(button("Download region",false,v->downloadRegion(url.getText().toString().trim())));
+        rowNote("Local mode uses the imported graph. Verify coverage and restrictions before relying on a route.");
+        slider("Tile cache",50,1000,prefs.number("diskMB",150)," MB",v->prefs.numberSet("diskMB",v));
+        section("Connectivity");
+        padded(button("WireGuard settings",false,v->startActivity(new Intent(this,dev.claudedrive.MainActivity.class).putExtra("vpn",true))));
+        diagnostics();
+        padded(button("Export diagnostics",false,v->saveFile(62,"car-maps-diagnostics.txt")));
+        padded(button("Back up settings",false,v->saveFile(63,"car-maps-settings.json")));
+        padded(button("Restore settings",false,v->openFile(64)));
+        rowNote("Backups contain display, navigation and energy preferences. Accounts, locations, automation permissions and credentials are excluded.");
+        choice("Update channel",new String[]{"Stable","Include previews"},prefs.number("channel",0),v->prefs.numberSet("channel",v));
         section("Car Maps");
         statusRow("Version", () -> Updater.currentVersion(this), s -> ACCENT);
         updater = new Updater(this, prefs);

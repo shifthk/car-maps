@@ -82,7 +82,7 @@ class CarTools(private val context: Context, private val car: CarState) {
         ))
         tools.put(anthropicTool(
             name = "trip_assistant",
-            description = "Car Maps trip controls. Compare the usual route, get ETA and battery estimate, search for a charger or food on this trip, save parking (park), navigate to parked car (parked), use quickest saved home or work route, continue after stop, or notify Home Assistant of ETA. A stop search only displays candidates.",
+            description = "Car Maps trip controls. Compare the usual route, get ETA and battery estimate, search for a charger or food on this trip, save parking (park), navigate to parked car (parked), use quickest saved home or work route, continue after stop, or notify Home Assistant of ETA. Use cheap for charger prices, cost for trip cost, traffic for incidents, calendar for the next appointment, quiet to pause interruptions, tollfree or scenic for this trip, remember for a favourite and accept/reject for traffic offers. A stop search only displays candidates.",
             properties = JSONObject().put("action", JSONObject().put("type", "string")
                 .put("enum", JSONArray(TripCommands.actions))),
             required = JSONArray().put("action"),
@@ -434,6 +434,9 @@ class CarTools(private val context: Context, private val car: CarState) {
         if (action in listOf("play","pause","next","previous")) return media(action)
         val question = when (action) {
             "home", "work" -> "Start the quickest route to $action?"
+            "calendar" -> "Look up the next event and search for its address?"
+            "remember" -> "Save your current location?"
+            "scenic", "tollfree" -> "Change this trip's route preferences?"
             "parked" -> "Navigate to your saved parking spot?"
             "continue" -> "Continue to the original destination?"
             "notify" -> "Send your current ETA to Home Assistant?"

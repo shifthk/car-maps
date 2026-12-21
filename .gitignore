@@ -6,6 +6,9 @@ local.properties
 *.iml
 .DS_Store
 *.apk
+*.jks
+*.keystore
+*.p12
 hud-test-screenshot.png
 __pycache__/
 *.pyc

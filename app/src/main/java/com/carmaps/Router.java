@@ -33,6 +33,28 @@ final class Router {
     /** How the last TomTom route request went, for the settings screen. */
     static volatile String trafficStatus = "No route asked for yet";
 
+    interface Provider {
+        List<Nav.Route> routes(Location from,Dest to,boolean tolls,boolean highways,String key,int alternatives,Nav.Way way) throws IOException,JSONException;
+        List<Dest> places(String text,Location near,String key) throws IOException,JSONException;
+    }
+    static final Provider NETWORK = new Provider() {
+        public List<Nav.Route> routes(Location from,Dest to,boolean t,boolean h,String k,int a,Nav.Way way) throws IOException,JSONException {
+            return networkRoutes(from,to,t,h,k,a,way);
+        }
+        public List<Dest> places(String q,Location near,String k) throws IOException,JSONException {return networkSearch(q,near,k);}
+    };
+    static final Provider LOCAL = new Provider() {
+        Region region() throws IOException {
+            Region r=Region.get();
+            if (r==null) throw new IOException("Import an offline road region in Advanced settings");
+            return r;
+        }
+        public List<Nav.Route> routes(Location from,Dest to,boolean t,boolean h,String k,int a,Nav.Way way) throws IOException {
+            return java.util.Collections.singletonList(region().route(from.getLatitude(),from.getLongitude(),to,t,h));
+        }
+        public List<Dest> places(String q,Location near,String k) throws IOException {return region().search(q);}
+    };
+    static volatile int provider;
     private Router() {
     }
 
@@ -63,6 +85,18 @@ final class Router {
      */
     static List<Nav.Route> find(Location from, Dest to, boolean avoidTolls, boolean avoidHighways, String tomtomKey,
                                 int alternatives, Nav.Way along) throws IOException, JSONException {
+        int mode=provider;
+        if(mode==2) return LOCAL.routes(from,to,avoidTolls,avoidHighways,"",0,null);
+        try {
+            return NETWORK.routes(from,to,avoidTolls,avoidHighways,mode==1?"":tomtomKey,alternatives,along);
+        } catch(IOException | JSONException error) {
+            if (mode!=0 || Region.get()==null || along!=null) throw error;
+            return LOCAL.routes(from,to,avoidTolls,avoidHighways,"",0,null);
+        }
+    }
+
+    private static List<Nav.Route> networkRoutes(Location from,Dest to,boolean avoidTolls,boolean avoidHighways,
+                                      String tomtomKey,int alternatives,Nav.Way along) throws IOException, JSONException {
         if (along != null) alternatives = 0;
         if (!tomtomKey.isEmpty()) {
             try {
@@ -322,6 +356,16 @@ final class Router {
 
     /** Places matching what was typed: from TomTom when the user has given a key, otherwise (or if it fails) Photon. */
     static List<Dest> search(String text, Location near, String tomtomKey) throws IOException, JSONException {
+        int mode=provider;
+        if (mode==2) return LOCAL.places(text,near,"");
+        try {return NETWORK.places(text,near,mode==1?"":tomtomKey);}
+        catch(IOException | JSONException error) {
+            if(mode!=0 || Region.get()==null) throw error;
+            return LOCAL.places(text,near,"");
+        }
+    }
+
+    private static List<Dest> networkSearch(String text, Location near, String tomtomKey) throws IOException, JSONException {
         if (!tomtomKey.isEmpty()) {
             try {
                 List<Dest> found = tomtomSearch(text, near, tomtomKey);

@@ -9,6 +9,41 @@ final class Prefs {
 
     private final SharedPreferences p;
 
+    private static final String[] SWITCHES={"avoidTolls","avoidHighways","headingUp","voice","hud","hudMiniMap",
+        "cruise","autoLight","fixedZoom","keepTools","ev","traffic","incidents","speedWarn","alertSound"};
+    private static final String[] NUMBERS={"layout","speech","windowMode","theme","mapAlpha","hudOpacity","hudHole",
+        "departure","capacity","usage","reserve","cents","saving","diskMB","target","maxPrice","minPower"};
+    private static final int[] MIN={0,0,0,0,15,20,0,0,20,8,5,0,1,50,40,0,0};
+    private static final int[] MAX={2,2,4,3,100,100,100,100,160,45,40,150,15,1000,100,150,350};
+    org.json.JSONObject backup() throws org.json.JSONException {
+        org.json.JSONObject out=new org.json.JSONObject().put("carMaps",1);
+        for(String key:SWITCHES) if(p.contains(key))out.put(key,option(key));
+        for(String key:NUMBERS) if(p.contains(key))out.put(key,number(key,0));
+        for(String key:BOX_KEYS) if(p.contains(key))out.put(key,value(key));
+        return out;
+    }
+    void restore(org.json.JSONObject data) throws org.json.JSONException {
+        if(data.getInt("carMaps")!=1) throw new org.json.JSONException("Unknown format");
+        SharedPreferences.Editor editor=p.edit();
+        for(String key:SWITCHES) if(data.has(key))editor.putBoolean(key,data.getBoolean(key));
+        for(int i=0;i<NUMBERS.length;i++) if(data.has(NUMBERS[i])){
+            int v=data.getInt(NUMBERS[i]);
+            if(v<MIN[i] || v>MAX[i])throw new org.json.JSONException("Invalid value");
+            editor.putInt(NUMBERS[i],v);
+        }
+        for(String key:BOX_KEYS) if(data.has(key)) {
+            String box=data.getString(key);
+            if(!box.matches("[0-9]{1,4}(,[0-9]{1,4}){3}"))throw new org.json.JSONException("Invalid box");
+            String[] v=box.split(",");
+            for(int i=0;i<2;i++)if(Integer.parseInt(v[i+2])<=0 || Integer.parseInt(v[i])+Integer.parseInt(v[i+2])>1000)
+                throw new org.json.JSONException("Box outside HUD");
+            editor.putString(key,box);
+        }
+        editor.apply();
+    }
+    String value(String key) { return p.getString(key,""); }
+    void value(String key,String value) { p.edit().putString(key,value).apply(); }
+    void until(String key,long timestamp) { p.edit().putLong(key,timestamp).apply(); }
     boolean option(String key) { return p.getBoolean(key, false); }
     void option(String key, boolean value) { p.edit().putBoolean(key, value).apply(); }
     int number(String key, int fallback) { return p.getInt(key, fallback); }
@@ -17,7 +52,7 @@ final class Prefs {
     void mark(String key) { p.edit().putLong(key, System.currentTimeMillis()).apply(); }
     void clearTrips() {
         SharedPreferences.Editor editor = p.edit().remove("place_unfinished").remove("place_parked")
-                .remove("departed").remove("place_continue");
+                .remove("departed").remove("place_continue").remove("history").remove("parkingAt").remove("itinerary").remove("activeTrip");
         for (String k : p.getAll().keySet()) {
             if (k.startsWith("place_trip_") || k.startsWith("trip_")) editor.remove(k);
         }

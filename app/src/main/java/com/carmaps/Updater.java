@@ -114,14 +114,25 @@ final class Updater {
     // ------------------------------------------------------------------ GitHub
 
     private Release latest() throws IOException, JSONException {
-        HttpURLConnection c = open(LATEST);
+        boolean preview=prefs.number("channel",0)==1;
+        HttpURLConnection c = open(preview ? LATEST.replace("/latest","?per_page=20") : LATEST);
         try {
             c.setRequestProperty("Accept", "application/vnd.github+json");
             int code = c.getResponseCode();
             if (code == 403 || code == 429) throw new IOException("GitHub is limiting requests right now. Try again later.");
             if (code == 404) throw new IOException("No release has been published yet.");
             if (code != 200) throw new IOException("GitHub answered HTTP " + code + ".");
-            JSONObject j = new JSONObject(text(c.getInputStream()));
+            String raw=text(c.getInputStream());
+            JSONObject j=null;
+            if(preview) {
+                JSONArray list=new JSONArray(raw);
+                for(int i=0;i<list.length();i++) {
+                    JSONObject entry=list.getJSONObject(i);
+                    if(entry.optBoolean("draft") || !entry.optString("tag_name").matches("[vV]?[0-9]+(\\.[0-9]+)*(-preview[0-9]*)?"))continue;
+                    if(j==null || compare(entry.optString("tag_name").replaceFirst("^[vV]",""),j.optString("tag_name").replaceFirst("^[vV]",""))>0)j=entry;
+                }
+                if(j==null)throw new IOException("No release available");
+            } else j=new JSONObject(raw);
             Release r = new Release();
             String tag = j.optString("tag_name", "");
             r.version = tag.replaceFirst("^[vV]", "");

@@ -1,4 +1,6 @@
-# Car Maps 4.0 preview journey simulator
+# Car Maps 5.0 preview journey simulator
+
+**Build region.cmd** converts a small OpenStreetMap XML file (.osm) into a new .json file alongside it. From Java 17 run `java -cp JourneySimulator.jar com.carmaps.RegionBuilder area.osm region.json`. The Android app imports this under Advanced. It omits turn restrictions and cannot validate legal access. Use region-demo.json only with simulated coordinates. The desktop replay itself uses the routes below.
 
 Extract the whole Windows ZIP and double-click **Start simulator.cmd**. The launcher uses Java 17 or newer from JAVA_HOME, Android Studio or PATH. On any desktop with Java 17+, run `java -jar JourneySimulator.jar`.
 

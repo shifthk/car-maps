@@ -103,6 +103,13 @@ final class TrafficMonitor {
     }
 
     /** Says once, a couple of kilometres out, that there is something on the route ahead. */
+    String ahead(Nav.Progress p) {
+        Router.Incident closest=null;
+        for (Router.Incident i:incidents) if(i.routeDist>=p.along && (closest==null || i.routeDist<closest.routeDist)) closest=i;
+        return closest==null?"No matching incident in the latest nearby data.":
+            Router.incidentName(closest.category)+" in "+Geo.distance(closest.routeDist-p.along)+".";
+    }
+
     void warnIncidents(Nav.Progress p) {
         if (p.offRoute) return;
         for (Router.Incident inc : incidents) {

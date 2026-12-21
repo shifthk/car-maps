@@ -25,7 +25,7 @@ public final class JourneySimulator extends JPanel {
         setBorder(new EmptyBorder(20,24,20,24));
         setPreferredSize(new Dimension(980,610));
         JPanel top = row();
-        JLabel brand = new JLabel("CAR MAPS    /    Journey simulator     4.0");
+        JLabel brand = new JLabel("CAR MAPS    /    Journey simulator     5.0");
         brand.setFont(new Font("SansSerif", Font.BOLD, 18));
         brand.setForeground(Color.WHITE);
         top.add(brand);
@@ -50,7 +50,7 @@ public final class JourneySimulator extends JPanel {
             }
         });
         demos.addActionListener(e -> {
-            if (demos.getSelectedIndex() >= 0) brand.setText("CAR MAPS    /    Journey simulator     4.0");
+            if (demos.getSelectedIndex() >= 0) brand.setText("CAR MAPS    /    Journey simulator     5.0");
         });
         top.add(Box.createHorizontalStrut(10));
         top.add(open);
@@ -214,7 +214,7 @@ public final class JourneySimulator extends JPanel {
 
     public static void main(String[] args) {
         SwingUtilities.invokeLater(() -> {
-            JFrame window = new JFrame("Car Maps 4.0 preview  •  Journey simulator");
+            JFrame window = new JFrame("Car Maps 5.0 preview  •  Journey simulator");
             window.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
             window.setContentPane(new JourneySimulator());
             window.pack();

@@ -2,6 +2,12 @@
 
 Floating Android navigation for the Zeekr 7X, with on-screen and HUD directions, offline journey replay, voice commands and optional Home Assistant and TomTom integration.
 
+## 5.0 preview
+
+[Install and test the preview](docs/5.0.md) · [Desktop simulator and region builder](simulator/README.md)
+
+Plan a multi-stop drive, compare route changes, customise the HUD and review energy use. Local routing is experimental and requires a small imported road network. The included network uses invented roads.
+
 ## 4.0 preview
 
 [Setup, compatibility and test guide](docs/preview.md) · [Desktop simulator](simulator/README.md) · [Watch the replay](docs/journey.gif)

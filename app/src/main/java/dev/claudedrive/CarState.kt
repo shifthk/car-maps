@@ -85,6 +85,8 @@ class CarState(context: Context) : LocationListener {
 
     fun location(): Location? = lastLocation?.takeIf { ageMs(it) < 5 * 60_000 }
 
+    fun wheelSpeed(): Float? = readFloat(VehiclePropertyIds.PERF_VEHICLE_SPEED)?.takeIf { it >= 0f }
+
     val speedKmh: Float?
         get() {
             readFloat(VehiclePropertyIds.PERF_VEHICLE_SPEED)?.let { return abs(it) * 3.6f }

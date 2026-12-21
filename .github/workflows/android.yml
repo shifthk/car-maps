@@ -24,5 +24,8 @@ jobs:
             app/build/outputs/apk/debug/*.apk
             simulator/build/libs/*.jar
             simulator/Start simulator.cmd
+            simulator/Build region.cmd
+            simulator/region-demo.json
+            docs/5.0.md
             simulator/sample.csv
             simulator/README.md

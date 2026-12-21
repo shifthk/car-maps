@@ -1,0 +1,53 @@
+# Optional Home Assistant package. Replace the sensor and notification names first.
+# Requires the Car Maps integration. For multiple cars add device_id to car_maps.navigate.
+script:
+  car_maps_send_destination:
+    alias: Send destination to car
+    mode: single
+    fields:
+      address:
+        name: Destination
+        required: true
+        selector:
+          text: {}
+    sequence:
+      - condition: template
+        value_template: "{{ address | trim | length > 0 }}"
+      - action: car_maps.navigate
+        data:
+          destination: "{{ address | trim }}"
+
+automation:
+  - alias: Car Maps walking directions
+    id: car_maps_walk_5
+    triggers:
+      - trigger: event
+        event_type: car_maps_parked
+    actions:
+      - action: notify.mobile_app_your_phone
+        data:
+          title: Parked car
+          message: Tap for walking directions back to the car.
+          data:
+            url: "https://www.google.com/maps/dir/?api=1&travelmode=walking&destination={{ trigger.event.data.latitude | float }},{{ trigger.event.data.longitude | float }}"
+
+  - alias: Car Maps home charging reminder
+    id: car_maps_home_charge_5
+    triggers:
+      - trigger: template
+        value_template: >-
+          {{ is_state('device_tracker.your_car','home')
+             and is_state('binary_sensor.car_charging','off')
+             and states('sensor.car_battery') | float(101) < 80
+             and (states('sensor.solar_surplus_kw') | float(0) >= 2
+                  or is_state('binary_sensor.off_peak','on')) }}
+        for: "00:10:00"
+    actions:
+      - action: notify.mobile_app_your_phone
+        data:
+          title: Home charging
+          message: >-
+            Battery at {{ states('sensor.car_battery') }}%.
+            {{ 'Solar surplus is available.' if states('sensor.solar_surplus_kw') | float(0) >= 2 else 'The off-peak period is active.' }}
+          data:
+            tag: car_maps_charging

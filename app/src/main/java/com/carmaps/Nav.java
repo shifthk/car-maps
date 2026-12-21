@@ -33,7 +33,7 @@ final class Nav {
     }
 
     static final class Route {
-        boolean cached;
+        boolean cached, offline, samePath;
         double resumeAt;
         /** The line to follow: points and the distance travelled to reach each one. */
         double[] lat, lng, cum;
@@ -269,7 +269,7 @@ final class Nav {
 
     /** Where the car is on the route right now. */
     static final class Progress {
-        String following = "";
+        String following = "", alert = "", energy = "";
         int speedKmh = -1;
         boolean cruise;
         /** Index of the route segment the car is on. */

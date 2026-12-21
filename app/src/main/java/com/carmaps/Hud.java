@@ -68,7 +68,8 @@ final class Hud {
     private double carLat, carLng;
     private float carBearing;
     private Nav.Route route;
-    private Nav.Progress progress;
+    private Nav.Progress progress, glideFrom;
+    private long glideAt;
     private String dist = "", text = "", footer = "";
     /** Null while rerouting. */
     private Maneuvers.Icon icon = Maneuvers.of("");
@@ -225,6 +226,7 @@ final class Hud {
 
     /** The route being followed (or previewed); null when there is none. */
     void setRoute(Nav.Route route) {
+        if(this.route!=route) { glideFrom=null; progress=null; }
         this.route = route;
         if (route == null) progress = null;
         if (panel != null) panel.onNav();
@@ -253,6 +255,8 @@ final class Hud {
     void setNav(Nav.Progress p) {
         boolean was = navigating;
         navigating = p != null;
+        glideFrom=progress!=null && p!=null && Math.abs(p.along-progress.along)<90 ? progress:null;
+        glideAt=android.os.SystemClock.uptimeMillis();
         progress = p;
         if (p != null && p.offRoute) {
             // The old route's turn no longer applies: show nothing to follow until the new route arrives.
@@ -281,13 +285,35 @@ final class Hud {
         evaluate();
     }
 
+    private float lightFactor = 1;
+    private final android.hardware.SensorEventListener light = new android.hardware.SensorEventListener() {
+        public void onAccuracyChanged(android.hardware.Sensor sensor, int accuracy) {}
+        public void onSensorChanged(android.hardware.SensorEvent event) {
+            float next = Math.min(1f,0.35f+(float)Math.sqrt(Math.max(0,event.values[0])/800f));
+            if (Math.abs(lightFactor-next)>.06f) { lightFactor=next; applyAlpha(); }
+        }
+    };
+    private void light(boolean enable) {
+        android.hardware.SensorManager manager=context.getSystemService(android.hardware.SensorManager.class);
+        if (manager==null) return;
+        manager.unregisterListener(light);
+        lightFactor=1;
+        android.hardware.Sensor sensor=manager.getDefaultSensor(android.hardware.Sensor.TYPE_LIGHT);
+        if (enable && sensor!=null) manager.registerListener(light,sensor,android.hardware.SensorManager.SENSOR_DELAY_NORMAL,main);
+    }
+    private boolean simpleLayout(Nav.Progress p) {
+        int style=prefs.number("layout",prefs.option("minimal")?1:0);
+        return style==1 || style==2 || (p!=null && p.cruise && prefs.option("cruise"));
+    }
     /** Settings changed. */
     void refresh() {
+        light(prefs.option("autoLight"));
         evaluate();
         if (panel != null) panel.applyPrefs();
     }
 
     void release() {
+        light(false);
         polling = false;
         if (net != null) net.shutdownNow();
         net = null;
@@ -411,7 +437,7 @@ final class Hud {
                             | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
                             | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
                     PixelFormat.TRANSLUCENT);
-            lp.alpha = prefs.hudOpacity() / 100f;
+            lp.alpha = lightFactor * prefs.hudOpacity() / 100f;
             lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
             lp.setFitInsetsTypes(0);
             wm.addView(view, lp);
@@ -489,7 +515,7 @@ final class Hud {
 
     /** How bright the whole picture is: the window's opacity. */
     private void applyAlpha() {
-        float alpha = prefs.hudOpacity() / 100f;
+        float alpha = lightFactor * prefs.hudOpacity() / 100f;
         if (overlayWm != null && overlayLp != null && panel != null) {
             if (overlayLp.alpha != alpha) {
                 overlayLp.alpha = alpha;
@@ -558,7 +584,7 @@ final class Hud {
         }
 
         private boolean showMap() {
-            if (prefs.option("minimal") || (progress != null && progress.cruise && prefs.option("cruise"))) return false;
+            if (simpleLayout(progress)) return false;
             return prefs.hudMap() && (testing || (route != null && progress != null));
         }
 
@@ -720,9 +746,15 @@ final class Hud {
             Nav.Progress p = progress;
             boolean live = navigating && p != null && !p.offRoute;
             Nav.LaneSpot spot = live ? p.lanes : null;
-            boolean simple = prefs.option("minimal") || (live && p.cruise && prefs.option("cruise"));
+            boolean simple = simpleLayout(p);
             boolean close = live && p.distToManeuver < 150;
-            if (simple) f = "";
+            shape.setColor(close ? 0xFFFFBE52 : 0xFF35E0FF);
+            if (simple && live) {
+                boolean cruise = prefs.number("layout",0)==2 || (p.cruise && prefs.option("cruise"));
+                String speed = p.speedKmh<0?"":p.speedKmh+(p.speedLimit>0?" / "+p.speedLimit:"")+" km/h";
+                f = cruise ? Geo.clock(p.eta)+"  "+p.energy+"  "+speed : speed;
+            }
+            if (live && !p.alert.isEmpty()) f=p.alert;
             foot.setColor(live && p.over && p.following.isEmpty() ? 0xFFFF9966 : 0xFF5CFF9D);
             float pad = h * 0.04f;
 
@@ -873,9 +905,18 @@ final class Hud {
             }
             if (p.offRoute) return;   // the old route would be drawn from the wrong place: leave it blank
             double k = cy / VIEW_M;   // pixels per metre: VIEW_M metres of road between the car and the top edge
-            double b = Math.toRadians(p.offRoute ? bearing : p.snapBearing);
+            double lat=p.snapLat,lon=p.snapLng,direction=p.snapBearing;
+            double fraction=(android.os.SystemClock.uptimeMillis()-glideAt)/850.0;
+            if (glideFrom!=null && fraction<1) {
+                lat=glideFrom.snapLat+(lat-glideFrom.snapLat)*fraction;
+                lon=glideFrom.snapLng+(lon-glideFrom.snapLng)*fraction;
+                double turn=((direction-glideFrom.snapBearing)%360+540)%360-180;
+                direction=glideFrom.snapBearing+turn*fraction;
+                postInvalidateOnAnimation();
+            }
+            double b = Math.toRadians(direction);
             double cos = Math.cos(b), sin = Math.sin(b);
-            double cosLat = Math.cos(Math.toRadians(p.snapLat));
+            double cosLat = Math.cos(Math.toRadians(lat));
             double m = Math.toRadians(1) * Geo.R;
 
             path.rewind();
@@ -884,7 +925,7 @@ final class Hud {
             int i = Math.max(0, p.segment);
             while (i > 0 && r.cum[i] > p.along - BEHIND_M) i--;
             for (; i < n && r.cum[i] < p.along + AHEAD_M; i++) {
-                double dx = (r.lng[i] - p.snapLng) * cosLat * m, dy = (r.lat[i] - p.snapLat) * m;
+                double dx = (r.lng[i] - lon) * cosLat * m, dy = (r.lat[i] - lat) * m;
                 float x = (float) (cx + (dx * cos - dy * sin) * k);
                 float y = (float) (cy - (dx * sin + dy * cos) * k);
                 if (started) path.lineTo(x, y);

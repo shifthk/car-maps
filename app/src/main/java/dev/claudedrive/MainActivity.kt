@@ -125,7 +125,12 @@ class MainActivity : AppCompatActivity() {
         b.voiceButton.setOnClickListener { pickVoice() }
         b.offlineVoiceButton.setOnClickListener { pickOfflineVoice() }
         b.googleVoiceButton.setOnClickListener { pickGoogleVoice() }
-        b.spotifyButton.setOnClickListener { setUpSpotify() }
+        b.spotifyButton.setOnClickListener {
+            startActivity(Intent(this,com.carmaps.MainActivity::class.java).putExtra("tab",2))
+        }
+        b.vpnButton.isVisible = intent.getBooleanExtra("vpn",false)
+        b.vpnStatus.isVisible = b.vpnButton.isVisible
+        if (b.vpnButton.isVisible) b.root.post { setUpVpn() }
         b.vpnButton.setOnClickListener { setUpVpn() }
         b.homeButton.setOnClickListener { setUpHome() }
         b.personalityButton.setOnClickListener { pickPersonality() }

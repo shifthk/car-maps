@@ -1,0 +1,102 @@
+{
+  "format": 1,
+  "name": "Synthetic loop · simulator only",
+  "nodes": [
+    [
+      0,
+      0,
+      "Demo Start"
+    ],
+    [
+      0,
+      0.001,
+      "Demo Corner"
+    ],
+    [
+      0.001,
+      0.001,
+      "Demo Finish"
+    ],
+    [
+      0.001,
+      0,
+      "Demo Cafe"
+    ],
+    [
+      0,
+      0.002,
+      "Demo Charger"
+    ]
+  ],
+  "roads": [
+    [
+      0,
+      1,
+      "East Street",
+      60,
+      false,
+      true
+    ],
+    [
+      1,
+      2,
+      "North Street",
+      60,
+      true
+    ],
+    [
+      0,
+      3,
+      "West Lane",
+      30
+    ],
+    [
+      3,
+      2,
+      "Hill Rd",
+      30
+    ],
+    [
+      1,
+      4,
+      "Jetty",
+      30
+    ]
+  ],
+  "alerts": [
+    {
+      "type": "camera",
+      "lat": 0,
+      "lon": 0.0008,
+      "limit": 60,
+      "bearing": 90
+    },
+    {
+      "type": "zone",
+      "lat": 0,
+      "lon": 0,
+      "endLat": 0,
+      "endLon": 0.001,
+      "limit": 60
+    },
+    {
+      "type": "toll",
+      "lat": 0,
+      "lon": 0.0005,
+      "price": 4.5
+    }
+  ],
+  "chargers": [
+    {
+      "name": "Synthetic charger",
+      "lat": 0,
+      "lon": 0.002,
+      "plug": "CCS2",
+      "network": "Demo",
+      "kw": 100,
+      "cents": 50,
+      "available": false
+    }
+  ],
+  "places": []
+}
