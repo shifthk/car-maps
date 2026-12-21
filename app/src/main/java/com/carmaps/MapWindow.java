@@ -1130,8 +1130,9 @@ final class MapWindow implements TileMap.Listener {
         } else {
             lp.width = mode==2 ? Math.min(screenW,Math.max(w,screenW*4/5)) : w;
             lp.height = mode==2 ? Math.min(screenH,Math.max(h,screenH*9/10)) : mode==1 ? Math.min(h,dp(248)) : h;
-            lp.x = Math.max(0,x+w-lp.width);
-            lp.y = Math.min(y,screenH-lp.height);
+            // The map can be parked mostly off the screen; only the enlarged one is kept wholly on it.
+            lp.x = mode==2 ? Math.max(0,x+w-lp.width) : x;
+            lp.y = mode==2 ? Math.min(y,screenH-lp.height) : y;
             int[] rect=Dashboard.window(dock,prefs.number("split",50),screenW,screenH,lp.x,lp.y,lp.width,lp.height);
             lp.x=rect[0];lp.y=rect[1];lp.width=rect[2];lp.height=rect[3];
         }

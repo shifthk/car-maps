@@ -274,9 +274,6 @@ final class Hud {
             text = p.text;
             footer = Geo.clock(p.eta) + "  ·  " + Geo.duration(p.remainSec) + "  ·  " + Geo.distance(p.remainDist);
             if (!p.following.isEmpty()) footer = "Then " + p.following;
-            else if (p.speedLimit > 0) {
-                footer = "Limit " + p.speedLimit + " km/h  ·  " + Geo.clock(p.eta);
-            }
         }
         if (was != navigating) evaluate();
         else if (panel != null) panel.onNav();
@@ -758,11 +755,10 @@ final class Hud {
             shape.setColor(close ? 0xFFFFBE52 : prefs.accent(true));
             if (simple && live) {
                 boolean cruise = prefs.number("layout",0)==2 || (p.cruise && prefs.option("cruise"));
-                String speed = p.speedLimit>0?"Limit "+p.speedLimit+" km/h":"";
-                f = cruise ? Geo.clock(p.eta)+"  "+p.energy+"  "+speed : speed;
+                f = cruise ? Geo.clock(p.eta)+"  "+p.energy : "";
             }
             if (live && !p.alert.isEmpty()) f=p.alert;
-            foot.setColor(live && p.over && p.following.isEmpty() ? 0xFFFF9966 : 0xFF5CFF9D);
+            foot.setColor(live && !p.alert.isEmpty() ? 0xFFFF9966 : 0xFF5CFF9D);
             float pad = h * 0.04f;
 
             if (w >= h * 2f) {

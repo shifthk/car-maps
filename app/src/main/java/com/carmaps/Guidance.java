@@ -18,7 +18,9 @@ final class Guidance {
     }
 
     private final Nav nav;
-    private long lastFix = -1, nearSince = -1, retryAt;
+    private long lastFix = -1, nearSince = -1, parkingSince = -1, retryAt;
+    /** Slowly moving about right by the destination, on the road or off it. */
+    private boolean parking;
     private int misses;
     private boolean failed, pending;
     private int failureCount;
@@ -56,7 +58,8 @@ final class Guidance {
         if (lastFix >= 0 && now - lastFix >= STALE_MS && state != State.ARRIVED) {
             state = State.LOST;
             progress = null;
-            nearSince = -1;
+            nearSince = parkingSince = -1;
+            parking = false;
             misses = 0;
         }
     }
@@ -64,7 +67,7 @@ final class Guidance {
     boolean fix(long now, long time, double lat, double lng, float accuracy, double speed, double heading) {
         tick(now);
         if (time <= lastFix || !usable(now, time, accuracy) || state == State.ARRIVED) return false;
-        if (time - lastFix > 3000) nearSince = -1;
+        if (time - lastFix > 3000) nearSince = parkingSince = -1;
         lastFix = time;
         progress = nav.update(lat, lng, accuracy, time, speed, heading);
         integratedAt=time;
@@ -72,6 +75,25 @@ final class Guidance {
         lastSpeed = speed;
         progress.speedKmh = speed < 0 ? -1 : (int) Math.round(speed * 3.6);
         progress.cruise = progress.speedKmh >= 85 && progress.distToManeuver > 1500;
+        Nav.Route r = nav.route();
+        int end = r.lat.length - 1;
+        // Use the road endpoint, since a destination pin can be inside a building.
+        double toEnd = Geo.dist(lat, lng, r.lat[end], r.lng[end]);
+        // Pulling into a car park or drive takes the car off the road, and buildings spoil the reading:
+        // near the end and at walking pace for a few seconds is arriving, not a wrong turn.
+        boolean slow = speed >= 0 && speed < 3;
+        boolean lastBit = progress.remainDist < 60;
+        parking = slow && lastBit && toEnd < 60;
+        if (slow && lastBit && toEnd < 40 && (progress.offBy > 20 || progress.remainDist < 35)) {
+            if (parkingSince < 0) parkingSince = time;
+            if (time - parkingSince >= 4000) {
+                misses = 0;
+                state = State.ARRIVED;
+                return true;
+            }
+        } else {
+            parkingSince = -1;
+        }
         if (progress.offRoute) {
             nearSince = -1;
             misses++;
@@ -82,11 +104,8 @@ final class Guidance {
         failed = false;
         failureCount = 0;
         state = State.TRACKING;
-        Nav.Route r = nav.route();
-        int end = r.lat.length - 1;
-        // Use the road endpoint, since a destination pin can be inside a building.
         if (progress.remainDist < 35 && accuracy <= 20 && progress.offBy <= 20
-                && Geo.dist(lat, lng, r.lat[end], r.lng[end]) < 35) {
+                && toEnd < 35) {
             if (nearSince < 0) nearSince = time;
             if (time - nearSince >= 1000) state = State.ARRIVED;
         } else {
@@ -96,7 +115,7 @@ final class Guidance {
     }
 
     boolean needsRoute(long now) {
-        return misses >= 3 && !pending && now >= retryAt && state != State.LOST;
+        return misses >= 3 && !parking && !pending && now >= retryAt && state != State.LOST;
     }
 
     void requested(long now) {

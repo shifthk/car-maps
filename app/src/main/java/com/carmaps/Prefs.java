@@ -52,7 +52,7 @@ final class Prefs {
     void mark(String key) { p.edit().putLong(key, System.currentTimeMillis()).apply(); }
     void clearTrips() {
         SharedPreferences.Editor editor = p.edit().remove("place_unfinished").remove("place_parked")
-                .remove("departed").remove("place_continue").remove("history").remove("parkingAt").remove("itinerary").remove("activeTrip");
+                .remove("departed").remove("place_continue").remove("history").remove("parkingAt").remove("itinerary").remove("remainingStops");
         for (String k : p.getAll().keySet()) {
             if (k.startsWith("place_trip_") || k.startsWith("trip_")) editor.remove(k);
         }

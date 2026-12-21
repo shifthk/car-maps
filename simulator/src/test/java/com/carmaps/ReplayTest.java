@@ -92,6 +92,35 @@ public class ReplayTest {
         assertEquals(ARRIVED, g.state());
     }
 
+    private static final double M = 1 / 111195.0;   // a metre of latitude, in degrees
+
+    /** The end of the demo road, moved off by some metres, for a number of seconds. */
+    private static Guidance stop(double north, double east, float accuracy, double speed, int seconds) {
+        var trip = Replay.demo(0);
+        var g = new Guidance(trip.route());
+        var end = trip.road.get(3);
+        for (int i = 0; i <= seconds; i++) {
+            g.fix(i * 1000L, i * 1000L, end.lat() + north * M, end.lon() + east * M, accuracy, speed, Double.NaN);
+        }
+        return g;
+    }
+
+    @Test public void parkingWithPoorReceptionArrives() {
+        assertEquals(TRACKING, stop(0, 0, 25, 0, 3).state());
+        assertEquals(ARRIVED, stop(0, 0, 25, 0, 4).state());
+    }
+
+    @Test public void carParkBesideTheRoadArrives() {
+        for (double[] at : new double[][]{{28, 0}, {-28, 0}, {0, 28}, {0, -28}, {20, 20}}) {
+            assertFalse(stop(at[0], at[1], 8, 1, 3).needsRoute(60000));
+            assertEquals(ARRIVED, stop(at[0], at[1], 8, 1, 4).state());
+        }
+    }
+
+    @Test public void drivingPastOnAnotherRoadDoesNotArrive() {
+        assertNotEquals(ARRIVED, stop(28, 0, 8, 12, 6).state());
+    }
+
     @Test public void sparseOrRepeatedFixesCannotConfirmArrival() {
         var t = Replay.demo(0);
         var g = new Guidance(t.route());

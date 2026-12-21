@@ -97,6 +97,8 @@ public class MapService extends Service implements MapWindow.Host, HaLink.Host {
     private PositionSource positions;
 
     private Location last;
+    /** The position the route on offer starts from, if that was an old or rough one; otherwise null. */
+    private Location roughStart;
     private double bearing;
 
     /** Where the user wants to go, the route there once it is known, and whether it is being followed. */
@@ -114,6 +116,10 @@ public class MapService extends Service implements MapWindow.Host, HaLink.Host {
         alternative=null;
         window.proposal(null,null,null);
     }
+    private void declineAlternative() {
+        if (alternative!=null) declinedSaving=offeredSaving;
+        dismissAlternative();
+    }
     private String acceptAlternative() {
         Nav.Route choice=alternative;
         dismissAlternative();
@@ -124,6 +130,7 @@ public class MapService extends Service implements MapWindow.Host, HaLink.Host {
         if (pos[1]>30) return "The car is no longer on that route.";
         choice.resumeAt=pos[0];
         routeSeq++;
+        usualWay=null;   // the driver chose to leave it
         onRoute(java.util.Collections.singletonList(choice),false,0);
         return "Switched route.";
     }
@@ -142,7 +149,8 @@ public class MapService extends Service implements MapWindow.Host, HaLink.Host {
     private dev.claudedrive.CarState vehicle;
     private long batteryAt;
     private boolean batteryPending, suggested, alerted, sentEta, sentNearby, arrived, fastest;
-    private boolean trafficAlerted;
+    /** Seconds saved by the last offer the driver turned down: don't ask again for about the same. */
+    private double offeredSaving, declinedSaving;
     private String comparison = "Choose a destination first.";
     private static MapService current;
     static volatile String routeStatus = "No route yet", guideStatus = "Idle", evStatus = "Off";
@@ -169,6 +177,8 @@ public class MapService extends Service implements MapWindow.Host, HaLink.Host {
     private int linkSeq;
     private long lastRouteRequest;
     private boolean replacingMissedRoute;
+    /** The request under way is only a traffic re-check: a wrong turn doesn't wait for it. */
+    private boolean refreshPending;
     private boolean wheelPending;
     private final Runnable gpsWatch = new Runnable() {
         @Override public void run() {
@@ -289,6 +299,8 @@ public class MapService extends Service implements MapWindow.Host, HaLink.Host {
         // Start and refresh both pick up whatever changed: permissions and settings.
         Router.provider=prefs.number("provider",0);
         Region.local=Router.provider==2;
+        pendingStops=Itinerary.read(prefs,"remainingStops");   // gone if the history was cleared
+        if (pendingStops.isEmpty()) itinerarySummary="";
         startLocation();
         updateBattery();
         window.refresh();
@@ -389,7 +401,15 @@ public class MapService extends Service implements MapWindow.Host, HaLink.Host {
             return;
         }
         String source = positions.start();
-        if (last == null) gpsStatus = source;
+        if (last != null) return;
+        gpsStatus = source;
+        // Indoors there may be no fix for a while: show, and plan from, where the car last was.
+        Location known = positions.lastKnown();
+        if (known == null) return;
+        last = known;
+        if (known.hasBearing()) bearing = known.getBearing();
+        window.setCar(known.getLatitude(), known.getLongitude(), bearing);
+        hud.setCar(known.getLatitude(), known.getLongitude(), (float) bearing);
     }
 
     private int stopSearch;
@@ -508,7 +528,7 @@ public class MapService extends Service implements MapWindow.Host, HaLink.Host {
             case "itinerary": return planTrip();
             case "calendar": return prefs.option("calendarOn")?calendar():"Turn on appointment previews in Assistant.";
             case "accept": return acceptAlternative();
-            case "reject": dismissAlternative(); return "Keeping your current route.";
+            case "reject": declineAlternative(); return "Keeping your current route.";
             case "traffic": return lastProgress==null?"No active route.":traffic.ahead(lastProgress);
             case "cheap": case "halfway": case "coffee": return findStops(action);
             case "quiet": prefs.until("quietUntil",System.currentTimeMillis()+1800000); return "Spoken guidance paused for thirty minutes.";
@@ -605,17 +625,20 @@ public class MapService extends Service implements MapWindow.Host, HaLink.Host {
     }
 
     private boolean feed(Location l, long now) {
-        return l != null && guidance.fix(now, stamp(l), l.getLatitude(), l.getLongitude(), l.getAccuracy(),
+        return l != null && guidance.fix(now, stamp(l), l.getLatitude(), l.getLongitude(), PositionSource.accuracy(l),
                 l.hasSpeed() ? l.getSpeed() : -1, l.hasBearing() ? l.getBearing() : Double.NaN);
     }
 
     private void onLocationChanged(Location l) {
+        // A rough position will do to plan from, but not to guide by.
+        boolean precise = fresh(l, SystemClock.elapsedRealtime());
+        if (navigating && !precise) return;
         boolean gps = LocationManager.GPS_PROVIDER.equals(l.getProvider());
         long now = SystemClock.elapsedRealtime();
         last = l;
         updateBattery();
         if (planner.observe(l, now, navigating)) {window.refresh();ha.parking(prefs.place("parked"));}
-        if (!suggested && dest == null && !navigating) {
+        if (precise && !suggested && dest == null && !navigating) {
             suggested = true;
             Router.Dest suggestion = planner.suggestion(l);
             if(suggestion!=null && prefs.option("autoResume") && l.getAccuracy()<=25 && Prefs.same(suggestion,prefs.place("unfinished"))
@@ -664,7 +687,7 @@ public class MapService extends Service implements MapWindow.Host, HaLink.Host {
                 routePending = false;
                 guidance.cancelRequest();
             }
-            if (!routePending && guidance.needsRoute(now) && now - lastRouteRequest >= 8000) {
+            if ((!routePending || refreshPending) && guidance.needsRoute(now) && now - lastRouteRequest >= 8000) {
                 requestRoute(false);
             }
             showProgress(p);
@@ -673,8 +696,17 @@ public class MapService extends Service implements MapWindow.Host, HaLink.Host {
         }
         window.setCar(lat, lng, bearing);
         if (!Region.local) traffic.checkIncidents(l);
-        if (routeOnFix && dest != null && !navigating && !routePending) {
+        if (routeOnFix && precise && dest != null && !navigating && !routePending) {
             routeOnFix = false;
+            Location start = roughStart;
+            roughStart = null;
+            // The old position was right after all: keep the route worked out from it.
+            if (start != null && route != null
+                    && Geo.dist(start.getLatitude(), start.getLongitude(), l.getLatitude(), l.getLongitude()) < 100) {
+                offer();
+                reportToHa();
+                return;
+            }
             window.showMessage("Finding a route…", dest.name);
             requestRoute(false);
         }
@@ -814,14 +846,18 @@ public class MapService extends Service implements MapWindow.Host, HaLink.Host {
             }
             return;
         }
+        // From here on, leaving the route is what asks for a new one.
+        routeOnFix = false;
+        roughStart = null;
         guidance = new Guidance(route);
         planner.begin(dest,last);
         weatherAt=0;
         weatherStatus=prefs.option("weather")?"Updating weather":"Weather disabled";
         weather();
         breakAsked=false;
+        declinedSaving=0;
         comparison = TripPlanner.comparison(routes);
-        alerted = trafficAlerted = sentEta = sentNearby = arrived = false;
+        alerted = sentEta = sentNearby = arrived = false;
         if (prefs.option("cacheRoutes") && !route.cached && !route.offline) {
             Nav.Route selected = route;
             Router.Dest goal = dest;
@@ -937,7 +973,8 @@ public class MapService extends Service implements MapWindow.Host, HaLink.Host {
         double seconds = route.cached ? new Nav(route).update(last.getLatitude(), last.getLongitude(), last.getAccuracy(),
                 stamp(last), -1, Double.NaN).remainSec : route.durationSec;
         window.showOffer((route.cached || route.offline ? "Offline · " : "") + dest.name,
-                (itinerarySummary.isEmpty()?"":itinerarySummary+" · first leg ")+Geo.duration(seconds) + "  ·  " + Geo.distance(remaining)
+                (routeOnFix && roughStart != null ? "From the last known position · " : "")
+                + (itinerarySummary.isEmpty()?"":itinerarySummary+" · first leg ")+Geo.duration(seconds) + "  ·  " + Geo.distance(remaining)
                 + planner.summary(remaining) + "  ·  arrive " + Geo.clock(System.currentTimeMillis() + (long) (seconds * 1000))
                 + traffic + (route.hasTolls ? "  ·  tolls" : "") + usual);
     }
@@ -1009,12 +1046,13 @@ public class MapService extends Service implements MapWindow.Host, HaLink.Host {
         final Router.Dest to = dest;
         final Location from = last;
         if (to == null) return;
-        if (!fresh(from, SystemClock.elapsedRealtime())) {
-            if (navigating) {
-                guidance.tick(SystemClock.elapsedRealtime());
-                showStatus();
-                return;
-            }
+        boolean precise = fresh(from, SystemClock.elapsedRealtime());
+        if (navigating && !precise) {
+            guidance.tick(SystemClock.elapsedRealtime());
+            showStatus();
+            return;
+        }
+        if (from == null) {
             // A result requested for a previous destination must not start this trip.
             routeSeq++;
             routePending = false;
@@ -1023,7 +1061,9 @@ public class MapService extends Service implements MapWindow.Host, HaLink.Host {
                     ? "Tap Start once the car has a position." : "Allow location in the Car Maps app first.");
             return;
         }
-        routeOnFix = false;
+        // From an old or rough position: plan now, and check again once there is a good one.
+        routeOnFix = !precise;
+        roughStart = precise ? null : from;
         final int seq = ++routeSeq;
         dismissAlternative();
         final boolean tolls = tripTollFree || prefs.avoidTolls(), highways = scenic || prefs.avoidHighways();
@@ -1046,6 +1086,7 @@ public class MapService extends Service implements MapWindow.Host, HaLink.Host {
         final Nav.Route currentRoute = route;
         final Nav.Progress atRequest = lastProgress;
         routePending = true;
+        refreshPending = refresh;
         lastRouteRequest = SystemClock.elapsedRealtime();
         replacingMissedRoute = navigating && !refresh && guidance.offRoute();
         if (navigating && !refresh) guidance.requested(lastRouteRequest);
@@ -1054,7 +1095,7 @@ public class MapService extends Service implements MapWindow.Host, HaLink.Host {
             if (!driving && prefs.option("preferSaved") && previewSaved(seq, from, to, tolls, highways)) return;
             try {
                 Nav.Route usual = null;
-                if (along != null) {
+                if (along != null && !refresh) {
                     try {
                         usual = Router.find(from, to, tolls, highways, key, 0, along).get(0);
                         usual.usual = along;
@@ -1070,15 +1111,20 @@ public class MapService extends Service implements MapWindow.Host, HaLink.Host {
                 }
                 final List<Nav.Route> found = new ArrayList<>();
                 // While driving, the usual way is the only route wanted, if there is one.
-                if (usual == null || !driving || refresh) found.addAll(Router.find(from, to, tolls, highways, key, others));
-                final int chosen = refresh ? TripPlanner.quickest(found) : withUsual(found, usual);
+                if (usual == null || !driving) found.addAll(Router.find(from, to, tolls, highways, key, others));
                 if (refresh) {
-                    Nav.Route candidate = found.get(chosen);
-                    candidate.samePath = DriveLogic.sameRoad(currentRoute,atRequest,candidate);
-                    if (chosen!=0) java.util.Collections.swap(found,0,chosen);
+                    final Nav.Route best = found.get(TripPlanner.quickest(found));
+                    best.samePath = DriveLogic.sameRoad(currentRoute, atRequest, best);
+                    final Nav.Route current = best.traffic && !best.samePath && atRequest != null
+                            ? timeNow(currentRoute, atRequest, from, to, tolls, highways, key) : null;
+                    main.post(() -> {
+                        if (seq == routeSeq) onRefresh(best, current);
+                    });
+                    return;
                 }
+                final int chosen = withUsual(found, usual);
                 main.post(() -> {
-                    if (seq == routeSeq) onRoute(found, refresh, chosen);
+                    if (seq == routeSeq) onRoute(found, false, chosen);
                 });
             } catch (Exception e) {
                 Log.w(TAG, "Route failed", e);
@@ -1097,30 +1143,65 @@ public class MapService extends Service implements MapWindow.Host, HaLink.Host {
         });
     }
 
+    /** The rest of the way being followed, timed with the traffic there is now; null if that can't be had. */
+    private static Nav.Route timeNow(Nav.Route route, Nav.Progress p, Location from, Router.Dest to,
+                                     boolean tolls, boolean highways, String key) {
+        try {
+            Nav.Route r = Router.find(from, to, tolls, highways, key, 0, DriveLogic.rest(route, p)).get(0);
+            if (!r.traffic || !DriveLogic.sameRoad(route, p, r)) return null;
+            r.samePath = true;
+            return r;
+        } catch (Exception e) {
+            Log.w(TAG, "Couldn't time the current route", e);
+            return null;
+        }
+    }
+
+    /**
+     * A traffic re-check came back while driving. Keeps the time on the current way up to date, and
+     * offers (or, by the setting, takes) the quicker way if it saves enough.
+     *
+     * @param current the way being followed with today's traffic, or null if it is the best one or unknown
+     */
+    private void onRefresh(Nav.Route best, Nav.Route current) {
+        routePending = false;
+        // A re-check that had to fall back to the router without traffic tells us nothing new, and one
+        // that arrives after the car has left the route is already out of date.
+        if (!navigating || !best.traffic || guidance.state() != Guidance.State.TRACKING) return;
+        Nav.Route same = best.samePath ? best : current;
+        if (same != null) {
+            same.usual = route.usual;
+            onRoute(java.util.Collections.singletonList(same), true, 0);
+        }
+        if (best.samePath || guidance.state() != Guidance.State.TRACKING
+                || !DriveLogic.worthOffering(lastProgress, current, best, prefs.number("saving", 3))) return;
+        double saved = DriveLogic.saving(lastProgress, current, best);
+        String message = Geo.duration(saved) + (best.hasTolls ? " · tolls" : "");
+        if (prefs.option("autoSwitch")) {
+            usualWay = null;
+            onRoute(java.util.Collections.singletonList(best), true, 0);
+            say("Taking a faster route. It saves " + spokenTime(saved) + ".");
+            return;
+        }
+        if (declinedSaving > 0 && saved < declinedSaving + 180) return;
+        alternative = best;
+        alternativeAt = SystemClock.elapsedRealtime();
+        offeredSaving = saved;
+        window.proposal("Save " + message, this::acceptAlternative, this::declineAlternative);
+        // Always spoken: the offer is easy to miss on the map, and only stands for a short while.
+        say("There's a faster route, saving " + spokenTime(saved) + (best.hasTolls ? ", with tolls" : "") + ". Switch routes?");
+        main.postDelayed(() -> { if (alternative == best) dismissAlternative(); }, 45000);
+    }
+
+    private static String spokenTime(double seconds) {
+        return Geo.duration(seconds).replace(" h ", " hours ").replace("min", "minutes");
+    }
+
     private void onRoute(List<Nav.Route> all, boolean refresh, int chosen) {
         if (fastest && !navigating) chosen = TripPlanner.quickest(all);
         Nav.Route found = all.get(navigating ? 0 : chosen);
         routePending = false;
-        // A traffic re-check that had to fall back to the router without traffic tells us nothing new,
-        // and one that arrives after the car has left the route is already out of date.
-        if (refresh && navigating && (!found.traffic || guidance.state() != Guidance.State.TRACKING)) return;
-        if(refresh && found.samePath) found.usual=route.usual;
-        if (refresh && !found.samePath && !prefs.option("autoSwitch")) {
-            if (!DriveLogic.worthOffering(lastProgress,found,prefs.number("saving",3))) return;
-            alternative=found;
-            alternativeAt=SystemClock.elapsedRealtime();
-            String message="Save "+Geo.duration(lastProgress.remainSec-found.durationSec)+(found.hasTolls?" · tolls":"");
-            window.proposal(message,this::acceptAlternative,this::dismissAlternative);
-            if (prefs.option("alerts")) say(message+". Switch routes?");
-            main.postDelayed(()->{ if(alternative==found) dismissAlternative(); },45000);
-            return;
-        }
         routeStatus = found.offline ? "Local road network" : found.cached ? "Offline route · no live traffic" : found.traffic ? "TomTom · live traffic" : "Valhalla · no traffic";
-        if (refresh && lastProgress != null && prefs.option("alerts") && !trafficAlerted
-                && lastProgress.remainSec - found.durationSec > 300) {
-            trafficAlerted = true;
-            say("Traffic update. Estimated saving " + Geo.duration(lastProgress.remainSec - found.durationSec));
-        }
         route = found;
         loadAlerts();
         if (!navigating) {

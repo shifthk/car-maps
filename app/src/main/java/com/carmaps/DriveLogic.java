@@ -23,8 +23,31 @@ final class DriveLogic {
         return 0;
     }
 
-    static boolean worthOffering(Nav.Progress p, Nav.Route candidate, int minutes) {
-        return p != null && !p.offRoute && candidate.traffic && p.remainSec - candidate.durationSec >= minutes * 60;
+    /**
+     * Seconds the candidate saves. The way being followed must be timed with the same traffic: the
+     * time left in guidance dates from before any new jam, so it is only used when nothing better came.
+     */
+    static double saving(Nav.Progress p, Nav.Route current, Nav.Route candidate) {
+        return (current != null ? current.durationSec : p.remainSec) - candidate.durationSec;
+    }
+
+    static boolean worthOffering(Nav.Progress p, Nav.Route current, Nav.Route candidate, int minutes) {
+        return p != null && !p.offRoute && candidate.traffic && saving(p, current, candidate) >= minutes * 60;
+    }
+
+    /** What is left of the route being followed, to ask the router how long that very way takes now. */
+    static Nav.Way rest(Nav.Route r, Nav.Progress p) {
+        int first = Math.min(r.lat.length - 1, p.segment + 1), n = r.lat.length - first;
+        Nav.Way w = new Nav.Way();
+        w.lat = new double[n + 1];
+        w.lng = new double[n + 1];
+        w.lat[0] = p.snapLat;
+        w.lng[0] = p.snapLng;
+        System.arraycopy(r.lat, first, w.lat, 1, n);
+        System.arraycopy(r.lng, first, w.lng, 1, n);
+        w.toLat = w.lat[n];
+        w.toLng = w.lng[n];
+        return w;
     }
 
     record Point(double lat, double lon) {}

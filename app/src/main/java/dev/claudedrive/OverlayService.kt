@@ -824,6 +824,8 @@ class OverlayService : Service() {
             if (running) return
             val prefs = Prefs(context)
             if (!prefs.assistantOn) return
+            // Signed out, the microphone only runs if the driver turned the local commands on.
+            if (!prefs.isLoggedIn && !prefs.localCommands) return
             if (!Settings.canDrawOverlays(context)) return
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) !=
                 PackageManager.PERMISSION_GRANTED

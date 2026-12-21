@@ -273,6 +273,10 @@ final class HaLink {
         }
     }
 
+    static long millis(String stamp) {
+        return java.time.OffsetDateTime.parse(stamp).toInstant().toEpochMilli();
+    }
+
     double sensor(String entity) {
         if(!running || !entity.matches("sensor[.][a-z0-9_]+")) return Double.NaN;
         try {
@@ -280,8 +284,10 @@ final class HaLink {
             if(url==null) return Double.NaN;
             JSONObject o=new JSONObject(call(new Request.Builder().url(url.newBuilder()
                     .encodedPath("/api/states/"+entity).build()).get()));
-            String stamp=o.optString("last_updated");
-            long age=System.currentTimeMillis()-java.time.Instant.parse(stamp).toEpochMilli();
+            // last_reported also moves when the value stays the same. Home Assistant writes the offset as
+            // +00:00, which Instant.parse only takes from Android 13 or so.
+            String stamp=o.optString("last_reported",o.optString("last_updated"));
+            long age=System.currentTimeMillis()-millis(stamp);
             if(age<0 || age>900000) return Double.NaN;
             return Double.parseDouble(o.getString("state"));
         } catch(Exception ignored) {return Double.NaN;}

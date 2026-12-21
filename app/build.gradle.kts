@@ -14,8 +14,8 @@ android {
         applicationId = "com.carmaps"
         minSdk = 29
         targetSdk = 34
-        versionCode = 35
-        versionName = "5.1-preview"
+        versionCode = 36
+        versionName = "5.2"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")

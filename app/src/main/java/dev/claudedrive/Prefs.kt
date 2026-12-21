@@ -66,6 +66,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("assistant_on", true)
         set(value) = sp.edit().putBoolean("assistant_on", value).apply()
 
+    /** Turned on by the driver without a Claude account, for the local voice commands alone. */
+    var localCommands: Boolean
+        get() = sp.getBoolean("local_commands", false)
+        set(value) = sp.edit().putBoolean("local_commands", value).apply()
+
     var orbX: Int
         get() = sp.getInt("orb_x", -1)
         set(value) = sp.edit().putInt("orb_x", value).apply()

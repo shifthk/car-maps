@@ -57,11 +57,11 @@ public class DriveLogicTest {
         Nav.Route r=region().route(0,0,dest(.001,.001),false,false);
         Nav.Progress p=new Nav.Progress();p.remainDist=r.totalDist;p.remainSec=900;
         assertTrue(DriveLogic.sameRoad(r,p,r));
-        assertFalse(DriveLogic.worthOffering(p,r,3));
+        assertFalse(DriveLogic.worthOffering(p,null,r,3));
         r.traffic=true;
-        assertTrue(DriveLogic.worthOffering(p,r,3));
+        assertTrue(DriveLogic.worthOffering(p,null,r,3));
         p.offRoute=true;
-        assertFalse(DriveLogic.worthOffering(p,r,3));
+        assertFalse(DriveLogic.worthOffering(p,null,r,3));
     }
     @Test public void chargeAndPrice() {
         assertEquals(36,DriveLogic.minutesToCharge(20,80,100,100));
@@ -75,5 +75,28 @@ public class DriveLogicTest {
         assertTrue(StopFinder.matches(o,"CCS2","Demo",100,60,true,true));
         assertFalse(StopFinder.matches(o,"other","",100,60,true,true));
         assertFalse(StopFinder.matches(o,"CCS2","Demo",100,30,true,true));
+    }
+    @Test public void newJamOnCurrentRoute() throws Exception {
+        Nav.Progress p=new Nav.Progress(); p.remainSec=30*60;   // from before the jam
+        Nav.Route now=new Nav.Route(), detour=new Nav.Route();
+        now.durationSec=55*60; detour.durationSec=38*60; detour.traffic=true;
+        assertTrue(DriveLogic.worthOffering(p,now,detour,3));
+        assertEquals(17*60,DriveLogic.saving(p,now,detour),.1);
+        now.durationSec=39*60;
+        assertFalse(DriveLogic.worthOffering(p,now,detour,3));
+    }
+    @Test public void restOfRoute() throws Exception {
+        Nav.Route r=region().route(0,0,dest(.001,.001),false,false);
+        Guidance g=new Guidance(r);
+        g.fix(1000,1000,0,.0005,5,10,90);
+        Nav.Progress p=g.progress();
+        Nav.Way w=DriveLogic.rest(r,p);
+        assertEquals(3,w.lat.length);
+        assertEquals(.0005,w.lng[0],1e-6);
+        assertEquals(.001,w.toLat,1e-9);
+    }
+    @Test public void homeAssistantTimes() {
+        assertEquals(1000,HaLink.millis("1970-01-01T00:00:01+00:00"));
+        assertEquals(1500,HaLink.millis("1970-01-01T00:00:01.500000+00:00"));
     }
 }

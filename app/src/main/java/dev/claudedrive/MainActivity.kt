@@ -128,9 +128,7 @@ class MainActivity : AppCompatActivity() {
         b.spotifyButton.setOnClickListener {
             startActivity(Intent(this,com.carmaps.MainActivity::class.java).putExtra("tab",2))
         }
-        b.vpnButton.isVisible = intent.getBooleanExtra("vpn",false)
-        b.vpnStatus.isVisible = b.vpnButton.isVisible
-        if (b.vpnButton.isVisible) b.root.post { setUpVpn() }
+        if (savedInstanceState == null) openVpnIfAsked(intent)
         b.vpnButton.setOnClickListener { setUpVpn() }
         b.homeButton.setOnClickListener { setUpHome() }
         b.personalityButton.setOnClickListener { pickPersonality() }
@@ -578,6 +576,17 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    /** Car Maps' "WireGuard settings" button leads straight to the VPN, also when this screen is already open. */
+    private fun openVpnIfAsked(from: Intent) {
+        if (from.getBooleanExtra("vpn", false)) b.root.post { if (!isFinishing) setUpVpn() }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        openVpnIfAsked(intent)
+    }
+
     private fun toggleOverlay() {
         if (OverlayService.running) {
             prefs.assistantOn = false
@@ -597,6 +606,7 @@ class MainActivity : AppCompatActivity() {
                     request(Manifest.permission.POST_NOTIFICATIONS)
                 }
                 prefs.assistantOn = true
+                prefs.localCommands = !prefs.isLoggedIn
                 OverlayService.start(this)
                 b.root.postDelayed({ refresh() }, 300)
             }
