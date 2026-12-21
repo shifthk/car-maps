@@ -1,5 +1,13 @@
 plugins { java }
 
+tasks.register<JavaExec>("renderReplay") {
+    dependsOn("testClasses")
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("com.carmaps.ReplayPreview")
+    jvmArgs("-Djava.awt.headless=true")
+    args(rootProject.file("docs").absolutePath)
+}
+
 java {
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17

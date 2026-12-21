@@ -25,7 +25,7 @@ public final class JourneySimulator extends JPanel {
         setBorder(new EmptyBorder(20,24,20,24));
         setPreferredSize(new Dimension(980,610));
         JPanel top = row();
-        JLabel brand = new JLabel("CAR MAPS    /    Journey simulator     3.3");
+        JLabel brand = new JLabel("CAR MAPS    /    Journey simulator     4.0");
         brand.setFont(new Font("SansSerif", Font.BOLD, 18));
         brand.setForeground(Color.WHITE);
         top.add(brand);
@@ -50,7 +50,7 @@ public final class JourneySimulator extends JPanel {
             }
         });
         demos.addActionListener(e -> {
-            if (demos.getSelectedIndex() >= 0) brand.setText("CAR MAPS    /    Journey simulator     3.3");
+            if (demos.getSelectedIndex() >= 0) brand.setText("CAR MAPS    /    Journey simulator     4.0");
         });
         top.add(Box.createHorizontalStrut(10));
         top.add(open);
@@ -179,10 +179,13 @@ public final class JourneySimulator extends JPanel {
             int left = map+35;
             boolean tracking = state == Guidance.State.TRACKING;
             label(g,"GUIDANCE",left,34,14,MUTED);
-            label(g,tracking ? Geo.distance(p.distToManeuver) : state.title,left,83,24,tracking ? MINT : GOLD);
+            boolean estimating = frame.estimate() >= 0;
+            String turn = estimating ? "~" + Geo.distance(frame.estimate()) : tracking ? Geo.distance(p.distToManeuver) : state.title;
+            label(g,turn,left,83,24,tracking && !estimating ? MINT : GOLD);
             g.clipRect(left,90,244,38);
-            label(g,tracking ? p.text : state.detail,left,111,16,Color.WHITE);
+            label(g,estimating ? "GPS weak · estimate" : tracking ? p.text : state.detail,left,111,16,Color.WHITE);
             g.setClip(null);
+            if (tracking && !estimating && !p.following.isEmpty()) label(g,"Then " + p.following,left,132,13,MINT);
             String[] names = {"Route remaining","Distance from route","GPS accuracy","Age of last fix"};
             String[] values = {p == null || p.offRoute ? "—" : Geo.distance(p.remainDist),
                     p == null ? "—" : Math.round(p.offBy)+" m",
@@ -211,7 +214,7 @@ public final class JourneySimulator extends JPanel {
 
     public static void main(String[] args) {
         SwingUtilities.invokeLater(() -> {
-            JFrame window = new JFrame("Car Maps 3.3  •  Journey simulator");
+            JFrame window = new JFrame("Car Maps 4.0 preview  •  Journey simulator");
             window.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
             window.setContentPane(new JourneySimulator());
             window.pack();

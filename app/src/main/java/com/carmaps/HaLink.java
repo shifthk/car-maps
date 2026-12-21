@@ -50,6 +50,26 @@ final class HaLink {
 
     /** For the settings screen. */
     static volatile String status = "Off";
+    static volatile String eventStatus = "No events sent";
+
+    boolean event(String kind, int minutes) {
+        if (!running || !prefs.option("homeEvents")) return false;
+        final int gen = generation;
+        eventStatus = "Queued " + kind;
+        sender.execute(() -> {
+            if (!running || gen != generation || !prefs.option("homeEvents")) return;
+            try {
+                if (base() == null) throw new IOException();
+                JSONObject body = new JSONObject().put("device_id", prefs.haDeviceId())
+                        .put("kind", kind).put("minutes", minutes);
+                post("/api/events/car_maps_arrival", body);
+                eventStatus = "Sent " + kind;
+            } catch (Exception e) {
+                eventStatus = "Could not send " + kind;
+            }
+        });
+        return true;
+    }
 
     private final Context context;
     private final Prefs prefs;
@@ -121,7 +141,7 @@ final class HaLink {
     void report(Location l, JSONObject trip) {
         if (!running) return;
         long now = SystemClock.elapsedRealtime();
-        String tripKey = trip.optBoolean("active") + "|" + trip.optString("destination");
+        String tripKey = trip.optBoolean("active") + "|" + trip.optString("destination") + "|" + trip.optString("state");
         boolean moving = l != null && l.hasSpeed() && l.getSpeed() > 1.5f;
         boolean due = sentAt == 0 || !tripKey.equals(sentTrip)
                 || now - sentAt >= (moving ? MOVING_GAP_MS : PARKED_GAP_MS)

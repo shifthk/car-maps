@@ -80,6 +80,13 @@ class CarTools(private val context: Context, private val car: CarState) {
                 .put("enum", JSONArray().put("play").put("pause").put("next").put("previous"))),
             required = JSONArray().put("action"),
         ))
+        tools.put(anthropicTool(
+            name = "trip_assistant",
+            description = "Car Maps trip controls. Compare the usual route, get ETA and battery estimate, search for a charger or food on this trip, save parking (park), navigate to parked car (parked), use quickest saved home or work route, continue after stop, or notify Home Assistant of ETA. A stop search only displays candidates.",
+            properties = JSONObject().put("action", JSONObject().put("type", "string")
+                .put("enum", JSONArray(TripCommands.actions))),
+            required = JSONArray().put("action"),
+        ))
         if (spotify.connected) addSpotifyTools(tools)
         if (home.configured) addHomeTools(tools)
         if (Vpn.isConfigured(context)) {
@@ -273,6 +280,7 @@ class CarTools(private val context: Context, private val car: CarState) {
     }
 
     fun label(toolName: String): String = when (toolName) {
+        "trip_assistant" -> "Car Maps"
         GET_VEHICLE_STATUS -> "Car status"
         GET_LOCATION -> "Location"
         START_NAVIGATION -> "Navigation"
@@ -289,6 +297,11 @@ class CarTools(private val context: Context, private val car: CarState) {
         input: Map<String, Any?>,
         confirm: suspend (String) -> Boolean,
     ): Result = when (name) {
+        "trip_assistant" -> {
+            val action = input["action"] as? String
+            if (action == null || action !in TripCommands.actions) Result("Invalid trip action", true)
+            else trip(action, confirm)
+        }
         GET_VEHICLE_STATUS -> vehicleStatus()
         GET_LOCATION -> location()
         START_NAVIGATION -> {
@@ -415,6 +428,21 @@ class CarTools(private val context: Context, private val car: CarState) {
             else -> "geo:0,0?q=$encoded"
         }
         return Intent(Intent.ACTION_VIEW, Uri.parse(uri)).apply { packageName?.let(::setPackage) }
+    }
+
+    internal suspend fun trip(action: String, confirm: suspend (String) -> Boolean): Result {
+        if (action in listOf("play","pause","next","previous")) return media(action)
+        val question = when (action) {
+            "home", "work" -> "Start the quickest route to $action?"
+            "parked" -> "Navigate to your saved parking spot?"
+            "continue" -> "Continue to the original destination?"
+            "notify" -> "Send your current ETA to Home Assistant?"
+            "stop" -> "End guidance?"
+            "park" -> "Save your current position as your parking spot?"
+            else -> null
+        }
+        if (question != null && !confirm(question)) return Result("Cancelled.")
+        return withContext(Dispatchers.Main) { Result(com.carmaps.MapService.tripCommand(action)) }
     }
 
     private fun media(action: String): Result {

@@ -124,9 +124,9 @@ public class MainActivity extends Activity {
             final int index = i;
             TextView t = text(TABS[i], 17, false);
             t.setGravity(Gravity.CENTER_VERTICAL);
-            t.setMinHeight(dp(56));
             t.setPadding(dp(16), 0, dp(16), 0);
             t.setSingleLine(true);
+            t.setMinHeight(dp(56));
             t.setOnClickListener(v -> showTab(index));
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
                     wide ? ViewGroup.LayoutParams.MATCH_PARENT : ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -136,7 +136,10 @@ public class MainActivity extends Activity {
             tabs.add(t);
         }
         if (wide) {
-            shell.addView(bar, new LinearLayout.LayoutParams(dp(250), ViewGroup.LayoutParams.MATCH_PARENT));
+            ScrollView rail = new ScrollView(this);
+            rail.setBackgroundColor(RAIL);
+            rail.addView(bar);
+            shell.addView(rail, new LinearLayout.LayoutParams(dp(250), ViewGroup.LayoutParams.MATCH_PARENT));
         } else {
             android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
             hs.setHorizontalScrollBarEnabled(false);
@@ -277,6 +280,10 @@ public class MainActivity extends Activity {
 
         // How each part is doing.
         section("Status");
+        statusRow("Route", () -> MapService.routeStatus, s -> OFF);
+        statusRow("Guidance", () -> MapService.guideStatus, s -> OFF);
+        statusRow("EV", () -> MapService.evStatus, s -> OFF);
+        statusRow("Home events", () -> HaLink.eventStatus, s -> OFF);
         statusRow("GPS", () -> MapService.gpsStatus, s -> s.contains("accurate") ? GOOD : WARN);
         statusRow("TomTom", this::trafficStatus, s -> prefs.tomtomKey().isEmpty() ? OFF
                 : s.contains("didn't") || s.contains("couldn't") || s.contains("used up") ? WARN : GOOD);
@@ -298,6 +305,9 @@ public class MainActivity extends Activity {
                 : s.startsWith("Not signed") ? OFF : WARN);
         padded(button("Open Claude's settings", true, v ->
                 startActivity(new Intent(this, dev.claudedrive.LoginActivity.class))));
+        padded(button("Local voice and microphone settings", false, v ->
+                startActivity(new Intent(this, dev.claudedrive.MainActivity.class))));
+        rowNote("For local commands without a connection, download and select offline speech recognition. Try “ETA”, “mute directions”, “pause music” or “remember where I parked”.");
         rowNote("Sign in, the microphone, the voice, \"Hey Claude\", personality, Home Assistant, the WireGuard VPN "
                 + "and Spotify for Claude are all there.");
     }
@@ -309,6 +319,7 @@ public class MainActivity extends Activity {
                 + "in Home Assistant.");
 
         section(null);
+        option("homeEvents", "Home arrival events", "Report a ten-minute ETA and approach to saved Home. No door is controlled directly.");
         statusRow("Link", () -> HaLink.status, s -> s.startsWith("Connected") ? GOOD
                 : s.equals("Off") ? OFF : WARN);
         toggle("Connect to Home Assistant", "Uses the address and token in Claude's settings", prefs.haLink(),
@@ -331,7 +342,7 @@ public class MainActivity extends Activity {
 
     private String claudeStatus() {
         dev.claudedrive.Prefs claude = new dev.claudedrive.Prefs(this);
-        if (!claude.isLoggedIn()) return "Not signed in";
+        if (!claude.isLoggedIn()) return dev.claudedrive.OverlayService.getRunning() ? "On · local commands" : "Not signed in";
         if (!claude.getAssistantOn()) return "Turned off";
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             return "Needs the microphone (open Claude's settings)";
@@ -353,6 +364,27 @@ public class MainActivity extends Activity {
         toggle("Spoken directions", null, prefs.voice(), prefs::setVoice);
         toggle("Avoid tolls", null, prefs.avoidTolls(), prefs::setAvoidTolls);
         toggle("Avoid highways", null, prefs.avoidHighways(), prefs::setAvoidHighways);
+
+        section("Trip recovery");
+        option("cacheRoutes", "Keep recent routes offline", "Eight started routes for seven days. Only previously viewed map tiles are cached.");
+        option("preferSaved", "Prefer saved routes", "When a matching route is cached, preview it without asking a router. Live traffic will be unavailable.");
+        option("resume", "Offer unfinished trips", "Suggest interrupted destinations for 24 hours");
+        option("predict", "Suggest familiar trips", "After two matching trips in the same departure time slot");
+        option("park", "Remember likely parking", "After driving and then stopping for three minutes outside guidance");
+        option("alerts", "Spoken trip alerts", "One alert for a low arrival charge or a significantly faster route");
+        padded(button("Clear trip history and parking", false, v -> {
+            prefs.clearTrips();
+            new Thread(() -> RouteArchive.forCache(getCacheDir()).clear()).start();
+            changed();
+            toast("Trip history cleared");
+        }));
+        section("Electric vehicle");
+        option("ev", "Estimate charge at arrival", "Use a vehicle reading if available. Otherwise set departure charge before each trip.");
+        slider("Manual departure charge", 0, 100, prefs.number("departure", 80), "%", v -> prefs.numberSet("departure", v));
+        slider("Usable capacity", 20, 160, prefs.number("capacity", 75), " kWh", v -> prefs.numberSet("capacity", v));
+        slider("Average consumption", 8, 45, prefs.number("usage", 20), " kWh/100 km", v -> prefs.numberSet("usage", v));
+        slider("Arrival reserve", 5, 40, prefs.number("reserve", 15), "%", v -> prefs.numberSet("reserve", v));
+        rowNote("Estimates assume constant consumption. Check the car's range and verify charging access and availability.");
 
         section("Your usual routes");
         toggle("Learn and use my usual routes", "Each route you follow to the end is remembered. Next time you go "
@@ -425,6 +457,9 @@ public class MainActivity extends Activity {
         toggle("Use the HUD", "Directions and the mini map while following a route", prefs.hud(), prefs::setHud);
         toggle("Mini map of the route ahead", null, prefs.hudMap(), prefs::setHudMap);
         slider("Brightness", 20, 100, prefs.hudOpacity(), "%", prefs::setHudOpacity);
+        slider("Mini map opacity", 15, 100, prefs.number("mapAlpha", 100), "%", v -> prefs.numberSet("mapAlpha", v));
+        option("minimal", "Minimal HUD", "Keep the turn and lane arrows. Hide the footer and mini map.");
+        option("cruise", "Simplify at cruising speed", "Above 85 km/h when the next turn is over 1.5 km away");
         padded(button("Show a sample on the HUD for 20 seconds", false, v -> {
             if (!MapService.running) {
                 toast("Start the floating map first");
@@ -607,6 +642,10 @@ public class MainActivity extends Activity {
     }
 
     /** A setting changed: tell the running service. */
+    private void option(String key, String title, String detail) {
+        toggle(title, detail, prefs.option(key), value -> prefs.option(key, value));
+    }
+
     private void changed() {
         if (hudLayout != null) hudLayout.invalidate();
         MapService.send(this, MapService.ACTION_REFRESH);

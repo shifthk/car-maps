@@ -23,6 +23,7 @@ final class Guidance {
     private boolean failed, pending;
     private int failureCount;
     private Nav.Progress progress;
+    private double lastSpeed;
     private State state = State.LOST;
 
     Guidance(Nav.Route route) {
@@ -35,6 +36,12 @@ final class Guidance {
 
     State state() { return state; }
     Nav.Progress progress() { return progress; }
+    // Display only. Never advance a turn, trigger arrival or report a synthetic position.
+    int estimatedTurnMetres(long now) {
+        long age = now - lastFix;
+        if (state != State.TRACKING || age < 3000 || age >= STALE_MS || lastSpeed < 2) return -1;
+        return (int) Math.max(0, progress.distToManeuver - lastSpeed * age / 1000.0);
+    }
     boolean offRoute() { return misses > 0; }
 
     void tick(long now) {
@@ -52,6 +59,9 @@ final class Guidance {
         if (time - lastFix > 3000) nearSince = -1;
         lastFix = time;
         progress = nav.update(lat, lng, accuracy, time, speed, heading);
+        lastSpeed = speed;
+        progress.speedKmh = speed < 0 ? -1 : (int) Math.round(speed * 3.6);
+        progress.cruise = progress.speedKmh >= 85 && progress.distToManeuver > 1500;
         if (progress.offRoute) {
             nearSince = -1;
             misses++;

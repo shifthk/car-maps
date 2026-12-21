@@ -230,6 +230,13 @@ final class Hud {
         if (panel != null) panel.onNav();
     }
 
+    void estimated(int metres) {
+        if (progress == null) return;
+        dist = metres < 15 ? "GPS weak" : "~" + Geo.distance(metres);
+        footer = "Estimated · waiting for GPS";
+        if (panel != null) panel.onNav();
+    }
+
     void setStatus(Guidance.State state) {
         boolean was = navigating;
         navigating = true;
@@ -257,6 +264,10 @@ final class Hud {
             dist = Geo.distance(p.distToManeuver);
             text = p.text;
             footer = Geo.clock(p.eta) + "  ·  " + Geo.duration(p.remainSec) + "  ·  " + Geo.distance(p.remainDist);
+            if (!p.following.isEmpty()) footer = "Then " + p.following;
+            else if (p.speedKmh >= 0 && p.speedLimit > 0) {
+                footer = p.speedKmh + " / " + p.speedLimit + " km/h  ·  " + Geo.clock(p.eta);
+            }
         }
         if (was != navigating) evaluate();
         else if (panel != null) panel.onNav();
@@ -547,11 +558,13 @@ final class Hud {
         }
 
         private boolean showMap() {
+            if (prefs.option("minimal") || (progress != null && progress.cruise && prefs.option("cruise"))) return false;
             return prefs.hudMap() && (testing || (route != null && progress != null));
         }
 
         void applyPrefs() {
             applyAlpha();
+            mapBox.setAlpha(prefs.number("mapAlpha", 100) / 100f);
             applyMapSource();
             boolean whole = surround(), card = idleCard();
             around.setVisibility(whole ? VISIBLE : GONE);
@@ -707,17 +720,21 @@ final class Hud {
             Nav.Progress p = progress;
             boolean live = navigating && p != null && !p.offRoute;
             Nav.LaneSpot spot = live ? p.lanes : null;
+            boolean simple = prefs.option("minimal") || (live && p.cruise && prefs.option("cruise"));
+            boolean close = live && p.distToManeuver < 150;
+            if (simple) f = "";
+            foot.setColor(live && p.over && p.following.isEmpty() ? 0xFFFF9966 : 0xFF5CFF9D);
             float pad = h * 0.04f;
 
             if (w >= h * 2f) {
                 // Wide: arrow on the left, distance and instruction beside it, arrival line along the bottom.
-                float iconSize = Math.min(h * 0.62f, w * 0.3f);
+                float iconSize = Math.min(h * (close ? 0.76f : 0.62f), w * 0.34f);
                 float textLeft = pad;
                 if (ic != null) {
                     Maneuvers.draw(c, ic, 0, 0, iconSize, shape);
                     textLeft += iconSize;
                 }
-                fit(big, d, h * 0.32f, w - textLeft - pad);
+                fit(big, d, h * (close ? 0.39f : 0.32f), w - textLeft - pad);
                 float y = pad * 0.5f - big.ascent();
                 c.drawText(d, textLeft, y, big);
                 fit(small, t, h * 0.14f, Math.max(10, w - textLeft - pad) * 1.6f);
@@ -726,7 +743,7 @@ final class Hud {
                         .toString(), textLeft, y, small);
             } else {
                 // Narrower: arrow and distance across the top, the instruction on up to two lines under them.
-                float iconSize = Math.min(h * 0.46f, w * 0.48f);
+                float iconSize = Math.min(h * (close ? 0.51f : 0.46f), w * 0.48f);
                 float textLeft = pad;
                 if (ic != null) {
                     Maneuvers.draw(c, ic, 0, 0, iconSize, shape);

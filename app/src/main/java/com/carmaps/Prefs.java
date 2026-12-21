@@ -9,6 +9,21 @@ final class Prefs {
 
     private final SharedPreferences p;
 
+    boolean option(String key) { return p.getBoolean(key, false); }
+    void option(String key, boolean value) { p.edit().putBoolean(key, value).apply(); }
+    int number(String key, int fallback) { return p.getInt(key, fallback); }
+    void numberSet(String key, int value) { p.edit().putInt(key, value).apply(); }
+    long time(String key) { return p.getLong(key, 0); }
+    void mark(String key) { p.edit().putLong(key, System.currentTimeMillis()).apply(); }
+    void clearTrips() {
+        SharedPreferences.Editor editor = p.edit().remove("place_unfinished").remove("place_parked")
+                .remove("departed").remove("place_continue");
+        for (String k : p.getAll().keySet()) {
+            if (k.startsWith("place_trip_") || k.startsWith("trip_")) editor.remove(k);
+        }
+        editor.apply();
+    }
+
     Prefs(Context c) {
         p = c.getApplicationContext().getSharedPreferences("carmaps", Context.MODE_PRIVATE);
     }

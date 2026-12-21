@@ -1,5 +1,17 @@
 # Car Maps
 
+Floating Android navigation for the Zeekr 7X, with on-screen and HUD directions, offline journey replay, voice commands and optional Home Assistant and TomTom integration.
+
+## 4.0 preview
+
+[Setup, compatibility and test guide](docs/preview.md) · [Desktop simulator](simulator/README.md) · [Watch the replay](docs/journey.gif)
+
+[HUD settings on Android 15](docs/hud-settings.png) · [Optional garage prompt](docs/garage.yaml)
+
+This preview adds close-turn guidance, simpler HUD modes, saved route recovery, EV arrival estimates, stop comparisons, local commands and optional parking and trip suggestions. Tap the instruction text during guidance to find a stop. Enable optional features in **Map and directions**. This build still needs validation on the car.
+
+![Desktop journey replay showing matched positions and remaining distance](docs/replay.png)
+
 ## 3.3 navigation and replay
 
 The [desktop journey simulator](simulator/README.md) runs the same route matching and guidance logic as the Android app. It includes five offline examples and CSV replay. Run `./gradlew :app:testDebugUnitTest :simulator:test :simulator:jar :app:assembleDebug` to test and build both.
@@ -112,7 +124,7 @@ data:
 - A destination is held for up to 30 minutes for a car that isn't connected. It's lost if Home Assistant restarts before the car picks it up.
 - Position goes every 10 seconds while moving and every 2 minutes when parked.
 
-## Tested and not tested
+## Historical test notes for versions 2.x
 
 Version 2.0 (the OpenStreetMap map, search, the on-top HUD window and the updater) compiles, and the services it calls were checked to answer, but it has not been run on any device yet. Version 2.7's additions (saved places, route choices, the turning map, speed limits, lanes, incidents, automatic night colours) and version 2.8's HUD map around the car have not been run on a device either; 2.8's road filter was only checked on downloaded tiles of inner Sydney. The TomTom parts (map, search, routes and traffic, versions 2.1 and 2.2, and 2.7's limits, lanes and incidents) were written from TomTom's documentation and have not been run with a real key: the only check made was that TomTom's server turns away a wrong key. The earlier Google-based version was run on a tablet with a simulated HUD display; the route following, HUD picture and floating window mechanics carried over from it.
 

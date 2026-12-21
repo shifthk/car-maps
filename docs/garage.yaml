@@ -1,0 +1,41 @@
+# Copy into an automation only after replacing the car, phone and cover placeholders.
+# Verify the event data from your own Companion App before enabling.
+alias: Car Maps garage prompt
+initial_state: false
+mode: single
+trigger:
+  - platform: event
+    event_type: car_maps_arrival
+    event_data:
+      device_id: REPLACE_CAR_MAPS_DEVICE_ID
+      kind: near_home
+condition:
+  - condition: state
+    entity_id: cover.replace_garage
+    state: "closed"
+action:
+  - variables:
+      confirm_id: "{{ 'CAR_MAPS_OPEN_' ~ context.id }}"
+  - service: notify.mobile_app_replace_phone
+    data:
+      title: "Arriving home"
+      message: "Open the garage? This request expires in 45 seconds."
+      data:
+        actions:
+          - action: "{{ confirm_id }}"
+            title: "Open garage"
+            authenticationRequired: true
+  - wait_for_trigger:
+      - platform: event
+        event_type: mobile_app_notification_action
+        event_data:
+          action: "{{ confirm_id }}"
+          device_id: REPLACE_PHONE_DEVICE_ID
+    timeout: "00:00:45"
+    continue_on_timeout: false
+  - condition: state
+    entity_id: cover.replace_garage
+    state: "closed"
+  - service: cover.open_cover
+    target:
+      entity_id: cover.replace_garage

@@ -254,6 +254,7 @@ final class Router {
 
     /** A place: somewhere to go, or a search result. */
     static final class Dest {
+        boolean stop;
         final String name;
         /** Street, town and so on; may be empty. */
         final String detail;

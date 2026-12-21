@@ -65,6 +65,7 @@ final class MapWindow implements TileMap.Listener {
         void startNav();
 
         void stopNav();
+        String findStops(boolean charging);
 
         /** The tolls button was tapped: the setting has already been changed. */
         void tollsChanged();
@@ -311,6 +312,27 @@ final class MapWindow implements TileMap.Listener {
         texts.setPadding(dp(10), 0, dp(10), 0);
         barTitle = label(19, true);
         barSub = label(14, false);
+        barSub.setSingleLine(false);
+        barSub.setMaxLines(2);
+        barSub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        texts.setOnClickListener(v -> {
+            if (!guiding) return;
+            results.removeAllViews();
+            for (String title : new String[]{"Find a charger", "Find food", "Back to guidance"}) {
+                TextView action = label(17, true);
+                action.setText(title);
+                action.setMinimumHeight(dp(56));
+                action.setGravity(Gravity.CENTER);
+                action.setOnClickListener(button -> {
+                    hideResults();
+                    if (!title.startsWith("Find")) return;
+                    String message = host.findStops(title.endsWith("charger"));
+                    android.widget.Toast.makeText(ui, message, android.widget.Toast.LENGTH_SHORT).show();
+                });
+                results.addView(action);
+            }
+            resultsScroll.setVisibility(View.VISIBLE);
+        });
         barSub.setAlpha(0.9f);
         texts.addView(barTitle);
         texts.addView(barSub);
@@ -552,6 +574,8 @@ final class MapWindow implements TileMap.Listener {
     /** Guidance started or ended: while guiding, the map stays on the car, zoomed in. */
     void setGuiding(boolean on) {
         guiding = on;
+        hideResults();
+        refreshSaved();
         icon.setActive(on);
         // While guiding the turn bar does the talking: no search box or saved places taking up the map.
         searchRow.setVisibility(on ? View.GONE : View.VISIBLE);
@@ -761,6 +785,21 @@ final class MapWindow implements TileMap.Listener {
         setBar(0xFF22303C, null, title, sub, "Start", host::startNav, false);
     }
 
+    void suggest(Router.Dest place, String reason) {
+        setBar(0xFF22303C, null, place.name, reason, "Preview", () -> host.pick(place), false);
+    }
+
+    void stopResults(String heading, List<Router.Dest> places) {
+        expand();
+        listRows(heading, places, places.isEmpty() ? "No matching stops found on this route" : null);
+        TextView close = label(17, true);
+        close.setText("Back to guidance");
+        close.setGravity(Gravity.CENTER);
+        close.setMinimumHeight(dp(54));
+        close.setOnClickListener(v -> hideResults());
+        results.addView(close, 0);
+    }
+
     void showMessage(String title, String sub) {
         setBar(0xFF22303C, null, title, sub, null, null, false);
     }
@@ -796,6 +835,8 @@ final class MapWindow implements TileMap.Listener {
         chips.removeAllViews();
         chips.addView(chip("Home", prefs.place("home")));
         chips.addView(chip("Work", prefs.place("work")));
+        if (prefs.place("parked") != null) chips.addView(chip("Parked", prefs.place("parked")));
+        if (prefs.place("continue") != null) chips.addView(chip("Continue", prefs.place("continue")));
         for (Router.Dest d : prefs.favourites()) chips.addView(chip(d.name, d));
     }
 

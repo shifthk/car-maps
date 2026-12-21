@@ -360,7 +360,8 @@ final class Updater {
             int q = i < y.length && !y[i].isEmpty() ? Integer.parseInt(y[i]) : 0;
             if (p != q) return Integer.compare(p, q);
         }
-        return 0;
+        // A stable release of the same numeric version supersedes a preview build.
+        return Boolean.compare(b.contains("-preview"), a.contains("-preview"));
     }
 
     private void toast(String msg) {

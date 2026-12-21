@@ -1,4 +1,4 @@
-# Car Maps 3.3 journey simulator
+# Car Maps 4.0 preview journey simulator
 
 Extract the whole Windows ZIP and double-click **Start simulator.cmd**. The launcher uses Java 17 or newer from JAVA_HOME, Android Studio or PATH. On any desktop with Java 17+, run `java -jar JourneySimulator.jar`.
 

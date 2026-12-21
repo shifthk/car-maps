@@ -14,7 +14,7 @@ final class Replay {
         }
     }
     record Fix(int second, Point point, float accuracy, double speed, double heading) {}
-    record Frame(int second, Fix fix, Nav.Progress progress, Guidance.State state) {}
+    record Frame(int second, Fix fix, Nav.Progress progress, Guidance.State state, int estimate) {}
     final List<Point> road = new ArrayList<>();
     final List<Fix> fixes = new ArrayList<>();
     final List<Frame> frames = new ArrayList<>();
@@ -76,7 +76,7 @@ final class Replay {
                     failAt = s + 2;
                 }
             }
-            frames.add(new Frame(s, last, g.progress(), g.state()));
+            frames.add(new Frame(s, last, g.progress(), g.state(), g.estimatedTurnMetres(now)));
             if (g.state() == Guidance.State.ARRIVED) break;
         }
     }

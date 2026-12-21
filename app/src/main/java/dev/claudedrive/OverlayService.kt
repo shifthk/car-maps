@@ -244,7 +244,7 @@ class OverlayService : Service() {
      */
     private fun updateWake() {
         main.removeCallbacks(wakeRetry)
-        val wanted = prefs.wakeWord && phase == Phase.IDLE && !micHeld && prefs.isLoggedIn &&
+        val wanted = prefs.wakeWord && phase == Phase.IDLE && !micHeld &&
             hasPermission(Manifest.permission.RECORD_AUDIO)
         val moonshine = prefs.wakeEngine == Prefs.WAKE_MOONSHINE
         val ready = if (moonshine) MoonshineModel.isReady(this) else VoskModel.isReady(this)
@@ -269,8 +269,6 @@ class OverlayService : Service() {
         main.removeCallbacks(hideCard)
         ui.answerCard.isVisible = false
         when {
-            !prefs.isLoggedIn ->
-                return notice("Sign in with your Claude account in Car Maps' Claude settings first.")
             !hasPermission(Manifest.permission.RECORD_AUDIO) ->
                 return notice("Allow microphone access in Car Maps' Claude settings.")
             !voice.isAvailable() ->
@@ -331,7 +329,20 @@ class OverlayService : Service() {
                 speaker.finish()
             }
         }
-        turnJob = scope.launch { agent.ask(question, listener, ::confirmAction) }
+        turnJob = scope.launch {
+            val action = TripCommands.parse(question)
+            when {
+                action != null -> {
+                    val answer = runCatching {
+                        CarTools(this@OverlayService, car).trip(action, ::confirmAction).content
+                    }.getOrElse { "Couldn't complete that command." }
+                    listener.onTextDelta(answer)
+                    listener.onDone(answer)
+                }
+                prefs.isLoggedIn -> agent.ask(question, listener, ::confirmAction)
+                else -> listener.onError("Local commands only. Try ETA, mute directions or pause music.")
+            }
+        }
     }
 
     /** Asks the driver to approve an action, by voice or by tapping Yes / No. */
@@ -812,7 +823,7 @@ class OverlayService : Service() {
         fun startIfWanted(context: Context) {
             if (running) return
             val prefs = Prefs(context)
-            if (!prefs.assistantOn || !prefs.isLoggedIn) return
+            if (!prefs.assistantOn) return
             if (!Settings.canDrawOverlays(context)) return
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) !=
                 PackageManager.PERMISSION_GRANTED

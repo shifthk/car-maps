@@ -33,6 +33,8 @@ final class Nav {
     }
 
     static final class Route {
+        boolean cached;
+        double resumeAt;
         /** The line to follow: points and the distance travelled to reach each one. */
         double[] lat, lng, cum;
         final List<Step> steps = new ArrayList<>();
@@ -163,7 +165,7 @@ final class Nav {
             return route;
         }
 
-        private void finish() {
+        void finish() {
             int count = steps.size();
             secondsAfter = new double[count];
             double after = 0;
@@ -267,6 +269,9 @@ final class Nav {
 
     /** Where the car is on the route right now. */
     static final class Progress {
+        String following = "";
+        int speedKmh = -1;
+        boolean cruise;
         /** Index of the route segment the car is on. */
         int segment;
         double along;
@@ -312,6 +317,8 @@ final class Nav {
 
     Nav(Route route) {
         this.route = route;
+        previousAlong = route.resumeAt;
+        while (lastSegment + 2 < route.cum.length && route.cum[lastSegment + 1] <= previousAlong) lastSegment++;
     }
 
     Route route() {
@@ -393,6 +400,9 @@ final class Nav {
 
         if (si + 1 < count) {
             Step next = r.steps.get(si + 1);
+            if (si + 2 < count && current.endDist - p.along <= 300 && next.endDist - next.startDist <= 180) {
+                p.following = r.steps.get(si + 2).text;
+            }
             p.maneuver = next.maneuver;
             p.text = next.text;
             p.spoken = next.spoken;

@@ -585,8 +585,6 @@ class MainActivity : AppCompatActivity() {
                 b.overlayStatus.text = "First allow Car Maps to show over other apps."
             !granted(Manifest.permission.RECORD_AUDIO) ->
                 b.overlayStatus.text = "First allow microphone access."
-            !prefs.isLoggedIn ->
-                b.overlayStatus.text = "First sign in with your Claude account."
             else -> {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                     !granted(Manifest.permission.POST_NOTIFICATIONS)
@@ -651,7 +649,7 @@ class MainActivity : AppCompatActivity() {
             "Installed speech services:\n$installed\n\n" +
             "Last speech error:\n$lastError" + micNote
 
-        b.accountStatus.text = if (prefs.isLoggedIn) "Signed in to Claude." else "Not signed in."
+        b.accountStatus.text = if (prefs.isLoggedIn) "Signed in to Claude." else "Local commands only. Sign in for Claude."
         refreshClaude()
         b.lastExchange.text = prefs.lastExchange.ifEmpty { "Nothing yet. Hold the map's round button and ask something." }
     }

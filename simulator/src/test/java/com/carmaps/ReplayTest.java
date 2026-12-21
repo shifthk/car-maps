@@ -6,6 +6,24 @@ import static org.junit.Assert.*;
 import static com.carmaps.Guidance.State.*;
 
 public class ReplayTest {
+    @Test public void estimateCannotCrossTurnOrTriggerArrival() {
+        Replay t = Replay.demo(0);
+        var g = new Guidance(t.route());
+        var start = t.road.get(0);
+        g.fix(0,0,start.lat(),start.lon(),5,20,90);
+        assertEquals(-1,g.estimatedTurnMetres(2000));
+        assertEquals(400,g.estimatedTurnMetres(5000));
+        assertEquals(0,g.progress().along,.01);
+        assertEquals(-1,g.estimatedTurnMetres(10000));
+        g.tick(10000);
+        assertNull(g.progress());
+    }
+
+    @Test public void closeTurnPreview() {
+        var p = Replay.demo(1).frames.get(45).progress();
+        assertEquals("Turn left on King St",p.text);
+        assertEquals("Turn left on York St",p.following);
+    }
     @Test public void turnsAndArrival() {
         var frames = Replay.demo(0).frames;
         assertEquals("Turn left on King St", frames.get(10).progress().text);

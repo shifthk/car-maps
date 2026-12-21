@@ -14,10 +14,10 @@ import android.content.res.Configuration;
 import android.graphics.Rect;
 import android.hardware.display.DisplayManager;
 import android.location.Location;
-import android.location.LocationListener;
+import static com.carmaps.PositionSource.fresh;
+import static com.carmaps.PositionSource.stamp;
 import android.location.LocationManager;
 import android.os.Build;
-import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -30,7 +30,6 @@ import android.view.Display;
 import android.view.WindowManager;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
@@ -41,7 +40,7 @@ import java.util.concurrent.Executors;
  * OpenStreetMap data ({@link Router}), and gives turn-by-turn guidance on the map window, on the
  * HUD and by voice.
  */
-public class MapService extends Service implements MapWindow.Host, LocationListener, HaLink.Host {
+public class MapService extends Service implements MapWindow.Host, HaLink.Host {
 
     private static final String TAG = "MapService";
 
@@ -61,9 +60,6 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
     private static final String CHANNEL = "map";
     private static final int NOTIFICATION_ID = 7;
 
-    /** Incidents are asked for again after this long, or sooner once the car has moved this far. */
-    private static final long INCIDENT_GAP_MS = 10 * 60 * 1000;
-    private static final double INCIDENT_MOVE_M = 12000;
     /** While following a TomTom route, ask again this often so the route and arrival time keep up with traffic. */
     private static final long TRAFFIC_REFRESH_MS = 3 * 60 * 1000;
 
@@ -98,11 +94,9 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
     private HaLink ha;
     /** The latest guidance progress, for Home Assistant; null when not guiding. */
     private Nav.Progress lastProgress;
-    private LocationManager locations;
-    private boolean listening;
+    private PositionSource positions;
 
     private Location last;
-    private long lastGpsAt;
     private double bearing;
 
     /** Where the user wants to go, the route there once it is known, and whether it is being followed. */
@@ -111,12 +105,17 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
     /** Every route on offer for the destination; {@link #route} is the chosen one. */
     private List<Nav.Route> routes = new ArrayList<>();
     private Guidance guidance;
+    private TripPlanner planner;
+    private RouteArchive archive;
+    private dev.claudedrive.CarState vehicle;
+    private long batteryAt;
+    private boolean batteryPending, suggested, alerted, sentEta, sentNearby, arrived, fastest;
+    private boolean trafficAlerted;
+    private String comparison = "Choose a destination first.";
+    private static MapService current;
+    static volatile String routeStatus = "No route yet", guideStatus = "Idle", evStatus = "Off";
 
-    private List<Router.Incident> incidents = new ArrayList<>();
-    private final HashSet<String> warned = new HashSet<>();
-    private boolean incidentPending;
-    private long incidentsAt;
-    private double incidentLat, incidentLng;
+    private TrafficMonitor traffic;
 
     /** Map colours can depend on the time of day: look again every minute. */
     private final Runnable themeTick = new Runnable() {
@@ -142,6 +141,14 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
             if (!navigating) return;
             boolean hadFix = guidance.progress() != null;
             guidance.tick(SystemClock.elapsedRealtime());
+            int estimate = guidance.estimatedTurnMetres(SystemClock.elapsedRealtime());
+            if (estimate >= 0) {
+                hud.estimated(estimate);
+                window.showTurn(null, "GPS weak · estimated distance", estimate < 15 ? "Waiting for GPS" : "~" + Geo.distance(estimate));
+                window.setSpeed(0, false);
+                window.setLanes(null);
+                guideStatus = "Estimating distance";
+            }
             if (hadFix && guidance.progress() == null) {
                 showStatus();
                 reportToHa();
@@ -178,6 +185,10 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
     public void onCreate() {
         super.onCreate();
         prefs = new Prefs(this);
+        planner = new TripPlanner(prefs);
+        archive = RouteArchive.forCache(getCacheDir());
+        io.execute(archive::prune);
+        current = this;
         Usage.init(this);
         Context windowContext = this;
         if (Build.VERSION.SDK_INT >= 30) {
@@ -190,7 +201,8 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
         window = new MapWindow(ui, wm, prefs, this);
         hud = new Hud(this, prefs);
         ha = new HaLink(this, prefs, this);
-        locations = getSystemService(LocationManager.class);
+        positions = new PositionSource(getSystemService(LocationManager.class), this::onLocationChanged);
+        traffic = new TrafficMonitor(prefs, window, main, io, this::say);
         goForeground();
         main.postDelayed(themeTick, 60000);
     }
@@ -222,6 +234,7 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
         if (ACTION_HUD_TEST.equals(action)) hud.test();
         // Start and refresh both pick up whatever changed: permissions and settings.
         startLocation();
+        updateBattery();
         window.refresh();
         hud.refresh();
         ha.refresh();
@@ -238,12 +251,19 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
 
     @Override
     public void onDestroy() {
+        current = null;
+        evStatus = "Off";
+        guideStatus = "Idle";
+        routeStatus = "No active route";
+        routeSeq++;
+        if (vehicle != null) vehicle.stop();
         running = false;
         Usage.flush();
         gpsStatus = "Not started";
         Hud.status = "Not started";
         main.removeCallbacksAndMessages(null);
-        if (listening) locations.removeUpdates(this);
+        positions.close();
+        traffic.close();
         io.shutdownNow();
         window.destroy();
         hud.release();
@@ -307,37 +327,113 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
     // ------------------------------------------------------------------ position
 
     private void startLocation() {
-        if (listening) return;
+        if (positions.listening()) return;
         if (!hasLocationPermission()) {
             gpsStatus = "Location permission not granted";
             return;
         }
-        StringBuilder used = new StringBuilder();
-        for (String provider : new String[]{LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, "fused"}) {
+        String source = positions.start();
+        if (last == null) gpsStatus = source;
+    }
+
+    private int stopSearch;
+    @Override public String findStops(boolean charging) {
+        if (!navigating || lastProgress == null || !fresh(last, SystemClock.elapsedRealtime())) {
+            return "Start guidance and wait for GPS first.";
+        }
+        int request = ++stopSearch;
+        Nav.Route path = route;
+        Nav.Progress progress = lastProgress;
+        Router.Dest goal = dest;
+        Location origin = last;
+        double range = charging && prefs.option("ev") ? planner.reserveKm() : Double.POSITIVE_INFINITY;
+        if (range <= 0) return "Already at or below your reserve. Check the car's range and search nearby.";
+        io.execute(() -> {
             try {
-                if (!locations.getAllProviders().contains(provider)) continue;
-                locations.requestLocationUpdates(provider, 1000L, 0f, this, Looper.getMainLooper());
-                used.append(used.length() > 0 ? ", " : "").append(provider);
-                Location known = locations.getLastKnownLocation(provider);
-                if (fresh(known, SystemClock.elapsedRealtime()) && (last == null || stamp(known) > stamp(last))) last = known;
-            } catch (RuntimeException e) {
-                Log.w(TAG, "Provider " + provider + " unavailable", e);
+                List<Router.Dest> stops = StopFinder.find(charging, path, progress, origin, goal, range, prefs);
+                main.post(() -> {
+                    if (current != this || !navigating || route != path || request != stopSearch) return;
+                    window.stopResults(charging ? "CHARGERS · VERIFY AVAILABILITY" : "FOOD · EXTRA DRIVE TIME", stops);
+                });
+            } catch (Exception e) {
+                main.post(() -> {
+                    if (current == this && navigating && route == path && request == stopSearch)
+                        window.stopResults("SEARCH UNAVAILABLE", java.util.Collections.emptyList());
+                });
             }
-        }
-        listening = used.length() > 0;
-        gpsStatus = listening ? "Waiting for a position (" + used + ")" : "This device offers no location source";
-        if (last != null) {
-            if (last.hasBearing()) bearing = last.getBearing();
-            window.setCar(last.getLatitude(), last.getLongitude(), bearing);
+        });
+        return "Checking detours. Choose a stop on the map.";
+    }
+
+    /** Only the in-process voice service calls this, on the main thread. */
+    public static String tripCommand(String action) {
+        MapService service = current;
+        if (service == null || !running) return "Open the floating map first.";
+        return service.handleTrip(action);
+    }
+
+    private String handleTrip(String action) {
+        switch (action) {
+            case "compare": return navigating ? comparison : TripPlanner.comparison(routes);
+            case "charger": return findStops(true);
+            case "food": return findStops(false);
+            case "park":
+                if (!fresh(last, SystemClock.elapsedRealtime()) || last.getAccuracy() > 25) return "Waiting for a precise position.";
+                planner.saveParking(last);
+                window.refresh();
+                return "Saved your parking spot.";
+            case "eta":
+                if (lastProgress == null) return "No active arrival estimate.";
+                return Geo.duration(lastProgress.remainSec) + " remaining." + planner.summary(lastProgress.remainDist);
+            case "notify":
+                if (lastProgress == null) return "No active arrival estimate.";
+                return ha.event("driver_eta", (int)Math.ceil(lastProgress.remainSec / 60))
+                        ? "Queued your current ETA for Home Assistant." : "Enable the Home Assistant link and arrival events first.";
+            case "stop":
+                if (!navigating) return "Guidance is already off.";
+                stopNav();
+                return "Guidance stopped.";
+            case "mute": case "unmute":
+                prefs.setVoice(action.equals("unmute"));
+                if (prefs.voice() && speaker == null) speaker = new Speaker(this);
+                return prefs.voice() ? "Directions unmuted." : "Directions muted.";
+            case "home": case "work": case "parked": case "continue":
+                Router.Dest place = prefs.place(action);
+                if (place == null) return "No saved destination for that command.";
+                window.expand();
+                pick(place);
+                fastest = true;
+                startWhenRouted = true;
+                return "Requesting the quickest route to " + place.name + ".";
+            default: return "Unknown trip command.";
         }
     }
 
-    private static long stamp(Location l) {
-        return l.getElapsedRealtimeNanos() / 1_000_000L;
-    }
-
-    private static boolean fresh(Location l, long now) {
-        return l != null && Guidance.usable(now, stamp(l), l.getAccuracy());
+    private void updateBattery() {
+        if (!prefs.option("ev")) {
+            evStatus = "Off";
+            if (vehicle != null) { vehicle.stop(); vehicle = null; }
+            planner.battery(-1);
+            return;
+        }
+        long now = SystemClock.elapsedRealtime();
+        if (batteryPending || (vehicle != null && now - batteryAt < 30000)) return;
+        if (vehicle == null) {
+            vehicle = new dev.claudedrive.CarState(this);
+            vehicle.start();
+        }
+        final dev.claudedrive.CarState reader = vehicle;
+        batteryPending = true;
+        batteryAt = now;
+        io.execute(() -> {
+            Object value = reader.vehicleReadings().get("battery_percent");
+            main.post(() -> {
+                batteryPending = false;
+                if (current != this || reader != vehicle) return;
+                planner.battery(value instanceof Number ? ((Number) value).intValue() : -1);
+                evStatus = value == null ? "Manual departure charge" : "Vehicle " + value + "%";
+            });
+        });
     }
 
     private boolean feed(Location l, long now) {
@@ -345,15 +441,18 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
                 l.hasSpeed() ? l.getSpeed() : -1, l.hasBearing() ? l.getBearing() : Double.NaN);
     }
 
-    @Override
-    public void onLocationChanged(Location l) {
+    private void onLocationChanged(Location l) {
         boolean gps = LocationManager.GPS_PROVIDER.equals(l.getProvider());
         long now = SystemClock.elapsedRealtime();
-        if (!fresh(l, now) || (last != null && stamp(l) <= stamp(last))) return;
-        // Once the satellites are giving positions, ignore the rougher network ones.
-        if (gps) lastGpsAt = stamp(l);
-        else if (lastGpsAt != 0 && now - lastGpsAt < 10000) return;
         last = l;
+        updateBattery();
+        if (planner.observe(l, now, navigating)) window.refresh();
+        if (!suggested && dest == null && !navigating) {
+            suggested = true;
+            Router.Dest suggestion = planner.suggestion(l);
+            if (suggestion != null) window.suggest(suggestion,
+                    Prefs.same(suggestion, prefs.place("unfinished")) ? "Resume interrupted trip" : "Frequent trip at this time");
+        }
         gpsStatus = String.format(Locale.US, "%s fix, accurate to %.0f m", l.getProvider(), l.getAccuracy());
         boolean moving = l.hasSpeed() && l.getSpeed() > 1.5f;
         if (l.hasBearing() && moving) bearing = l.getBearing();
@@ -376,10 +475,13 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
             if (guidance.state() == Guidance.State.ARRIVED) {
                 window.setCar(lat, lng, bearing);
                 say("You have arrived");
+                arrived = true;
                 String name = dest == null ? "" : dest.name;
                 learnWay();
                 endNav();
-                window.showMessage("You have arrived", name);
+                Router.Dest continuation = prefs.place("continue");
+                if (continuation == null) window.showMessage("You have arrived", name);
+                else window.suggest(continuation, "Continue after this stop");
                 reportToHa();
                 return;
             }
@@ -394,10 +496,10 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
             }
             showProgress(p);
             speakFor(p, l.hasSpeed() ? l.getSpeed() : 0f);
-            warnIncidents(p);
+            traffic.warnIncidents(p);
         }
         window.setCar(lat, lng, bearing);
-        checkIncidents(l);
+        traffic.checkIncidents(l);
         if (routeOnFix && dest != null && !navigating && !routePending) {
             routeOnFix = false;
             window.showMessage("Finding a route…", dest.name);
@@ -427,92 +529,6 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
         window.setDark(dark);
     }
 
-    // ------------------------------------------------------------------ incidents
-
-    /** Fetches TomTom's incidents around the car now and then, while the map is in use. */
-    private void checkIncidents(Location l) {
-        final String key = prefs.tomtomKey();
-        if (key.isEmpty() || !prefs.incidents()) {
-            if (!incidents.isEmpty()) {
-                incidents = new ArrayList<>();
-                window.setIncidents(incidents);
-            }
-            return;
-        }
-        if (incidentPending || (window.isCollapsed() && !navigating)) return;
-        long now = SystemClock.elapsedRealtime();
-        final double lat = l.getLatitude(), lng = l.getLongitude();
-        if (incidentsAt != 0) {
-            long age = now - incidentsAt;
-            boolean moved = Geo.dist(incidentLat, incidentLng, lat, lng) > INCIDENT_MOVE_M;
-            if (age < 60000 || (age < INCIDENT_GAP_MS && !moved)) return;
-        }
-        incidentPending = true;
-        incidentsAt = now;
-        incidentLat = lat;
-        incidentLng = lng;
-        io.execute(() -> {
-            try {
-                final List<Router.Incident> found = Router.incidents(lat, lng, key);
-                main.post(() -> {
-                    incidentPending = false;
-                    incidents = found;
-                    window.setIncidents(found);
-                    matchIncidents();
-                });
-            } catch (Exception e) {
-                Log.w(TAG, "Incidents failed: " + e.getMessage());
-                main.post(() -> incidentPending = false);
-            }
-        });
-    }
-
-    /** Works out which incidents lie on the route being followed, and how far along it. */
-    private void matchIncidents() {
-        Nav.Route r = navigating ? route : null;
-        for (Router.Incident inc : incidents) {
-            inc.routeDist = -1;
-            if (r == null || inc.line.length < 2) continue;
-            double[] start = Nav.offsetOf(r, inc.line[0], inc.line[1]);
-            boolean startOn = start[1] < 30;
-            if (inc.line.length >= 4) {
-                double[] end = Nav.offsetOf(r, inc.line[2], inc.line[3]);
-                boolean endOn = end[1] < 30;
-                // It runs the opposite way to the route: it is on the other side of the road.
-                if (startOn && endOn && start[0] > end[0] + 20) continue;
-                if (!startOn && endOn) inc.routeDist = end[0];
-            }
-            if (startOn) inc.routeDist = start[0];
-        }
-    }
-
-    /** Says once, a couple of kilometres out, that there is something on the route ahead. */
-    private void warnIncidents(Nav.Progress p) {
-        if (p.offRoute) return;
-        for (Router.Incident inc : incidents) {
-            if (inc.routeDist < 0 || warned.contains(inc.id)) continue;
-            double ahead = inc.routeDist - p.along;
-            if (ahead > 150 && ahead < 3000) {
-                if (warned.size() > 500) warned.clear();
-                warned.add(inc.id);
-                say(Router.incidentName(inc.category) + " ahead, in " + Geo.spokenDistance(ahead));
-            }
-        }
-    }
-
-    @Override
-    public void onStatusChanged(String provider, int status, Bundle extras) {
-        // needed on older Android versions, where this method has no default
-    }
-
-    @Override
-    public void onProviderEnabled(String provider) {
-    }
-
-    @Override
-    public void onProviderDisabled(String provider) {
-    }
-
     // ------------------------------------------------------------------ search and destination
 
     @Override
@@ -537,7 +553,11 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
 
     @Override
     public void pick(Router.Dest place) {
+        fastest = false;
+        if (place.stop && navigating && dest != null) prefs.setPlace("continue", dest);
+        else prefs.setPlace("continue", null);
         if (navigating) endNav();
+        window.refresh();
         linkSeq++;
         startWhenRouted = false;
         dest = place;
@@ -614,6 +634,18 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
             return;
         }
         guidance = new Guidance(route);
+        planner.begin(dest);
+        comparison = TripPlanner.comparison(routes);
+        alerted = trafficAlerted = sentEta = sentNearby = arrived = false;
+        if (prefs.option("cacheRoutes") && !route.cached) {
+            Nav.Route selected = route;
+            Router.Dest goal = dest;
+            boolean tolls = prefs.avoidTolls(), highways = prefs.avoidHighways();
+            io.execute(() -> {
+                try { archive.save(selected, goal, tolls, highways); }
+                catch (Exception e) { Log.w(TAG, "Route could not be cached", e); }
+            });
+        }
         navigating = true;
         main.removeCallbacks(gpsWatch);
         main.postDelayed(gpsWatch, 1000);
@@ -627,12 +659,13 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
         window.showRoute(route, false);   // just the chosen route: the others on offer go
         window.setGuiding(true);
         hud.setRoute(route);
-        matchIncidents();
+        traffic.follow(route);
         Location l = last;
         if (feed(l, SystemClock.elapsedRealtime())) showProgress(guidance.progress());
         else showStatus();
-        say("Starting route to " + dest.name + ". "
-                + Geo.duration(route.durationSec).replace(" h ", " hours ").replace("min", "minutes") + ".");
+        say((route.cached ? "Starting saved route to " : "Starting route to ") + dest.name + ". "
+                + Geo.duration(lastProgress == null ? route.durationSec : lastProgress.remainSec)
+                        .replace(" h ", " hours ").replace("min", "minutes") + ".");
         reportToHa();
     }
 
@@ -677,6 +710,9 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
     }
 
     private void endNav() {
+        traffic.follow(null);
+        planner.finish(dest, arrived);
+        guideStatus = "Idle";
         window.setSpeed(0, false);
         window.setLanes(null);
         routeSeq++;
@@ -708,8 +744,11 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
                 if (slower >= 60) usual = "  ·  usual way +" + Geo.duration(slower) + " today";
             }
         }
-        window.showOffer(dest.name, Geo.duration(route.durationSec) + "  ·  " + Geo.distance(route.totalDist)
-                + "  ·  arrive " + Geo.clock(System.currentTimeMillis() + (long) (route.durationSec * 1000))
+        double remaining = route.totalDist - route.resumeAt;
+        double seconds = route.cached ? new Nav(route).update(last.getLatitude(), last.getLongitude(), last.getAccuracy(),
+                stamp(last), -1, Double.NaN).remainSec : route.durationSec;
+        window.showOffer((route.cached ? "Offline · " : "") + dest.name, Geo.duration(seconds) + "  ·  " + Geo.distance(remaining)
+                + planner.summary(remaining) + "  ·  arrive " + Geo.clock(System.currentTimeMillis() + (long) (seconds * 1000))
                 + traffic + (route.hasTolls ? "  ·  tolls" : "") + usual);
     }
 
@@ -763,6 +802,18 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
 
     // ------------------------------------------------------------------ routes
 
+    private boolean previewSaved(int seq, Location from, Router.Dest to, boolean tolls, boolean highways) {
+        if (!prefs.option("cacheRoutes") || from.getAccuracy() > 25) return false;
+        Nav.Route saved = archive.find(from.getLatitude(), from.getLongitude(), to, tolls, highways);
+        if (saved == null) return false;
+        main.post(() -> {
+            if (seq != routeSeq) return;
+            startWhenRouted = false;
+            onRoute(java.util.Collections.singletonList(saved), false, 0);
+        });
+        return true;
+    }
+
     /** @param refresh a routine re-check for traffic while driving, rather than a new or changed journey */
     private void requestRoute(boolean refresh) {
         final Router.Dest to = dest;
@@ -806,6 +857,7 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
         replacingMissedRoute = navigating && !refresh && guidance.offRoute();
         if (navigating && !refresh) guidance.requested(lastRouteRequest);
         io.execute(() -> {
+            if (!driving && prefs.option("preferSaved") && previewSaved(seq, from, to, tolls, highways)) return;
             try {
                 Nav.Route usual = null;
                 if (along != null) {
@@ -831,6 +883,7 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
                 });
             } catch (Exception e) {
                 Log.w(TAG, "Route failed", e);
+                if (!driving && previewSaved(seq, from, to, tolls, highways)) return;
                 main.post(() -> {
                     if (seq != routeSeq) return;
                     routePending = false;
@@ -846,11 +899,18 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
     }
 
     private void onRoute(List<Nav.Route> all, boolean refresh, int chosen) {
+        if (fastest && !navigating) chosen = TripPlanner.quickest(all);
         Nav.Route found = all.get(navigating ? 0 : chosen);
         routePending = false;
         // A traffic re-check that had to fall back to the router without traffic tells us nothing new,
         // and one that arrives after the car has left the route is already out of date.
         if (refresh && navigating && (!found.traffic || guidance.state() != Guidance.State.TRACKING)) return;
+        routeStatus = found.cached ? "Offline route · no live traffic" : found.traffic ? "TomTom · live traffic" : "Valhalla · no traffic";
+        if (refresh && lastProgress != null && prefs.option("alerts") && !trafficAlerted
+                && lastProgress.remainSec - found.durationSec > 300) {
+            trafficAlerted = true;
+            say("Traffic update. Estimated saving " + Geo.duration(lastProgress.remainSec - found.durationSec));
+        }
         route = found;
         if (!navigating) {
             routes = all;
@@ -872,7 +932,7 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
         spokenStage = 0;
         window.showRoute(found, false);
         hud.setRoute(found);
-        matchIncidents();
+        traffic.follow(route);
         Location l = last;
         if (feed(l, SystemClock.elapsedRealtime())) {
             Nav.Progress p = guidance.progress();
@@ -887,6 +947,7 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
 
     private void showStatus() {
         Guidance.State state = guidance.state();
+        guideStatus = state.title;
         if (state == Guidance.State.LOST) gpsStatus = state.title;
         window.setSpeed(0, false);
         window.setLanes(null);
@@ -907,9 +968,22 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
         window.setLanes(p.lanes);
         hud.setNav(p);
         lastProgress = p;
+        guideStatus = "Tracking · " + Math.round(p.offBy) + " m from route";
+        if (prefs.option("ev") && prefs.option("alerts") && !alerted && p.remainDist > planner.reserveKm()*1000) {
+            alerted = true;
+            say("Arrival charge below reserve. Ask for a charger on the way.");
+        }
+        Router.Dest home = prefs.place("home");
+        if (prefs.option("homeEvents") && home != null && Geo.dist(home.lat, home.lng, dest.lat, dest.lng) < 75) {
+            if (!sentEta && p.remainSec <= 600 && p.remainSec >= 480) sentEta = ha.event("eta", (int)Math.ceil(p.remainSec/60));
+            if (!sentNearby && p.remainDist < 150 && last.getAccuracy() <= 20
+                    && Geo.dist(home.lat, home.lng, last.getLatitude(), last.getLongitude()) < 150) {
+                sentNearby = ha.event("near_home", (int)Math.ceil(p.remainSec/60));
+            }
+        }
         String title = Geo.distance(p.distToManeuver) + "  ·  " + p.text;
         String sub = Geo.clock(p.eta) + " arrival  ·  " + Geo.duration(p.remainSec) + "  ·  " + Geo.distance(p.remainDist);
-        window.showTurn(Maneuvers.of(p.maneuver), title, sub);
+        window.showTurn(Maneuvers.of(p.maneuver), title, (route.cached ? "Offline · " : "") + sub + planner.summary(p.remainDist));
     }
 
     // ------------------------------------------------------------------ Home Assistant
@@ -923,6 +997,7 @@ public class MapService extends Service implements MapWindow.Host, LocationListe
         org.json.JSONObject t = new org.json.JSONObject();
         try {
             t.put("active", navigating);
+            if (navigating) t.put("state", guidance.state().name());
             if (dest != null && navigating) {
                 t.put("destination", dest.name).put("latitude", dest.lat).put("longitude", dest.lng);
                 Nav.Progress p = lastProgress;
