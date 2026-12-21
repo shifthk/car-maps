@@ -107,12 +107,49 @@ final class MapWindow implements TileMap.Listener {
     private Runnable barAction;
 
     private View sideButtons, leftButtons;
+    private final PlayerStrip player;
+    private final TextView full, turnFull;
+    private boolean fullscreen;
+    private int lastDock=-1;
+    Runnable playerChanged;
+
+    boolean wantsPlayer() {
+        return added && !destroyed && !collapsed && player.getVisibility()==View.VISIBLE;
+    }
+    void nowPlaying(Spotify.Track track,android.graphics.Bitmap art) {
+        player.bind(track,art);
+    }
+    private TextView expandButton(){
+        TextView view=label(24,true);
+        view.setGravity(Gravity.CENTER);
+        view.setOnClickListener(v->{
+            fullscreen=!fullscreen;
+            apply();
+            update();
+        });
+        return view;
+    }
+    private void styleWindow() {
+        int opacity=Math.min(100,Math.max(55,prefs.number("glass",100)));
+        int alpha=opacity*255/100<<24;
+        content.setBackgroundColor(0);
+        searchRow.setBackgroundColor(alpha|0x262B31);
+        chipRow.setBackgroundColor(alpha|0x20252B);
+        player.setBackgroundColor(alpha|0x171E28);
+        map.setAccent(prefs.accent(false),prefs.accent(true));
+        if(android.os.Build.VERSION.SDK_INT>=31) {
+            boolean blur=prefs.option("blur") && opacity<100 && !collapsed && wm.isCrossWindowBlurEnabled();
+            if(blur) lp.flags|=WindowManager.LayoutParams.FLAG_BLUR_BEHIND;
+            else lp.flags&=~WindowManager.LayoutParams.FLAG_BLUR_BEHIND;
+            lp.setBlurBehindRadius(blur?dp(16):0);
+        }
+    }
     private int mode = -1, lastZoom;
     private long manuallyZoomed;
     private LinearLayout proposal;
     private final Runnable hideTools = this::hideTools;
     private void hideTools() {
-        if (guiding && !prefs.option("keepTools")) {
+        if (!prefs.option("keepTools")) {
             leftButtons.setVisibility(View.INVISIBLE);
             sideButtons.setVisibility(View.INVISIBLE);
         }
@@ -208,6 +245,8 @@ final class MapWindow implements TileMap.Listener {
         clear.setTextColor(0xFFB6C0CA);
         clear.setVisibility(View.GONE);
         top.addView(clear, new LinearLayout.LayoutParams(dp(52), rowH));
+        full=expandButton();
+        top.addView(full,new LinearLayout.LayoutParams(dp(48),rowH));
         searchRow = top;
         content.addView(top, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -303,6 +342,8 @@ final class MapWindow implements TileMap.Listener {
         middle.addView(resultsScroll, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
         content.addView(middle, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        player=new PlayerStrip(ui,prefs);
+        content.addView(player,new LinearLayout.LayoutParams(-1,dp(60)));
 
         // ---- the routes on offer, when there is more than one
         choices = new LinearLayout(ui);
@@ -350,6 +391,8 @@ final class MapWindow implements TileMap.Listener {
         texts.addView(barTitle);
         texts.addView(barSub);
         bar.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        turnFull=expandButton();
+        bar.addView(turnFull,new LinearLayout.LayoutParams(dp(48),dp(48)));
         barButton = label(17, true);
         barButton.setGravity(Gravity.CENTER);
         barButton.setPadding(dp(20), 0, dp(20), 0);
@@ -424,6 +467,7 @@ final class MapWindow implements TileMap.Listener {
         try {
             wm.addView(frame, lp);
             added = true;
+            if(playerChanged!=null)playerChanged.run();
         } catch (RuntimeException e) {
             Log.e(TAG, "Couldn't show the map window", e);
         }
@@ -438,6 +482,7 @@ final class MapWindow implements TileMap.Listener {
     }
 
     void resetPosition() {
+        fullscreen=false;
         prefs.clearWindow();
         place();
         apply();
@@ -468,7 +513,7 @@ final class MapWindow implements TileMap.Listener {
         main.removeCallbacks(hideTools);
         sideButtons.setVisibility(View.VISIBLE);
         leftButtons.setVisibility(View.VISIBLE);
-        if (guiding) main.postDelayed(hideTools, 6500);
+        if (!prefs.option("keepTools")) main.postDelayed(hideTools, 6500);
     }
 
     void adapt(Nav.Progress p) {
@@ -493,6 +538,10 @@ final class MapWindow implements TileMap.Listener {
 
     void refresh() {
         tools();
+        int dock=prefs.number("dock",0);
+        if(lastDock!=dock) { fullscreen=false; lastDock=dock; }
+        chipRow.setVisibility(guiding || prefs.option("noShortcuts") ? View.GONE : View.VISIBLE);
+        if(screenW>0){apply();update();}
         if (guiding) mode(prefs.number("windowMode",0)==4?0:prefs.number("windowMode",0));
         map.setHeadingUp(prefs.headingUp());
         updateCompass();
@@ -512,6 +561,7 @@ final class MapWindow implements TileMap.Listener {
 
     void destroy() {
         destroyed = true;
+        player.release();
         if (OverlayService.getButton() == claudeButton) OverlayService.setButton(null);
         main.removeCallbacksAndMessages(null);
         map.release();
@@ -594,7 +644,7 @@ final class MapWindow implements TileMap.Listener {
                     + Geo.distance(o.totalDist) + (o.hasTolls ? "  ·  tolls" : ""));
             GradientDrawable bg = new GradientDrawable();
             bg.setCornerRadius(dp(12));
-            bg.setColor(i == chosen ? 0xFF1A73E8 : 0xFF2F363E);
+            bg.setColor(i == chosen ? prefs.accent(false) : 0xFF2F363E);
             t.setBackground(bg);
             t.setPadding(dp(6), dp(6), dp(6), dp(6));
             t.setOnClickListener(v -> host.chooseRoute(index));
@@ -647,7 +697,7 @@ final class MapWindow implements TileMap.Listener {
         icon.setActive(on);
         // While guiding the turn bar does the talking: no search box or saved places taking up the map.
         searchRow.setVisibility(on ? View.GONE : View.VISIBLE);
-        chipRow.setVisibility(on ? View.GONE : View.VISIBLE);
+        chipRow.setVisibility(on || prefs.option("noShortcuts") ? View.GONE : View.VISIBLE);
         if (on) {
             choices.setVisibility(View.GONE);
             map.setFollow(true);
@@ -878,7 +928,7 @@ final class MapWindow implements TileMap.Listener {
 
     /** The next turn while guiding; {@code turn} is null while rerouting. */
     void showTurn(Maneuvers.Icon turn, String title, String sub) {
-        setBar(0xFF0C5A3C, turn, title, sub, "End", host::stopNav, true);
+        setBar(prefs.accent(false), turn, title, sub, "End", host::stopNav, true);
     }
 
     void hideBar() {
@@ -895,8 +945,9 @@ final class MapWindow implements TileMap.Listener {
         barSub.setVisibility(sub == null || sub.isEmpty() ? View.GONE : View.VISIBLE);
         barButton.setText(action == null ? "" : action);
         barButton.setVisibility(action == null ? View.GONE : View.VISIBLE);
-        barButton.setBackgroundColor(whileGuiding ? 0xFFD9453A : 0xFF1A73E8);
+        barButton.setBackgroundColor(whileGuiding ? 0xFFD9453A : prefs.accent(false));
         barAction = run;
+        turnFull.setVisibility(whileGuiding?View.VISIBLE:View.GONE);
         bar.setVisibility(View.VISIBLE);
     }
 
@@ -993,6 +1044,8 @@ final class MapWindow implements TileMap.Listener {
                 ? WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
                 | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
                 : baseFlags();
+        if(mode==3)lp.flags|=WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        styleWindow();
         update();
         InputMethodManager imm = ui.getSystemService(InputMethodManager.class);
         if (on) {
@@ -1053,7 +1106,13 @@ final class MapWindow implements TileMap.Listener {
         if (mode==3) lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         else lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
         content.setVisibility(collapsed ? View.GONE : View.VISIBLE);
-        grip.setVisibility(collapsed ? View.GONE : View.VISIBLE);
+        int dock=fullscreen?3:prefs.number("dock",0);
+        grip.setVisibility(collapsed || dock!=0 ? View.GONE : View.VISIBLE);
+        bar.setPadding(dp(dock==0?48:10),dp(8),dp(8),dp(8));
+        for(TextView button:new TextView[]{full,turnFull}){
+            button.setText(fullscreen?"↙":"⛶");
+            button.setContentDescription(fullscreen?"Restore map window":"Full screen");
+        }
         FrameLayout.LayoutParams ilp = (FrameLayout.LayoutParams) icon.getLayoutParams();
         int size = collapsed ? iconSize : innerIcon;
         ilp.width = size;
@@ -1073,7 +1132,12 @@ final class MapWindow implements TileMap.Listener {
             lp.height = mode==2 ? Math.min(screenH,Math.max(h,screenH*9/10)) : mode==1 ? Math.min(h,dp(248)) : h;
             lp.x = Math.max(0,x+w-lp.width);
             lp.y = Math.min(y,screenH-lp.height);
+            int[] rect=Dashboard.window(dock,prefs.number("split",50),screenW,screenH,lp.x,lp.y,lp.width,lp.height);
+            lp.x=rect[0];lp.y=rect[1];lp.width=rect[2];lp.height=rect[3];
         }
+        player.setVisibility(!collapsed && !prefs.option("noSpotify") && prefs.option("miniPlayer") && lp.height>=dp(430) ? View.VISIBLE:View.GONE);
+        if(playerChanged!=null)playerChanged.run();
+        styleWindow();
     }
 
     private void update() {
@@ -1153,7 +1217,7 @@ final class MapWindow implements TileMap.Listener {
                     held = false;
                     pressed = v;
                     v.setPressed(true);
-                    main.postDelayed(hold, ViewConfiguration.getLongPressTimeout());
+                    if(!prefs.option("noAssistantButton")) main.postDelayed(hold, ViewConfiguration.getLongPressTimeout());
                     return true;
                 case MotionEvent.ACTION_MOVE: {
                     int dx = (int) (e.getRawX() - downX), dy = (int) (e.getRawY() - downY);
@@ -1163,6 +1227,7 @@ final class MapWindow implements TileMap.Listener {
                         v.setPressed(false);
                     }
                     if (dragging) {
+                        if(!collapsed && (fullscreen || prefs.number("dock",0)!=0))return true;
                         x = startX + dx;
                         y = startY + dy;
                         // Only the button has to stay on screen, so the map can be parked mostly off the edge.
@@ -1261,7 +1326,7 @@ final class MapWindow implements TileMap.Listener {
     }
 
     /** The round button: a navigation arrow, blue while a route is being followed. */
-    private static final class IconButton extends View {
+    private final class IconButton extends View {
         private static final int CLAY = 0xFFD97757;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path arrow = new Path();
@@ -1337,7 +1402,7 @@ final class MapWindow implements TileMap.Listener {
                 return;
             }
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(active ? 0xFF1A73E8 : 0xFF1F2428);
+            paint.setColor(active ? prefs.accent(false) : 0xFF1F2428);
             c.drawCircle(r, r, edge, paint);
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(s * 0.03f);

@@ -251,7 +251,7 @@ public class MapService extends Service implements MapWindow.Host, HaLink.Host {
         Context ui = new ContextThemeWrapper(windowContext, R.style.AppTheme);
         wm = windowContext.getSystemService(WindowManager.class);
         window = new MapWindow(ui, wm, prefs, this);
-        hud = new Hud(this, prefs);
+        hud = new Hud(this, prefs, window);
         ha = new HaLink(this, prefs, this);
         positions = new PositionSource(getSystemService(LocationManager.class), this::onLocationChanged);
         traffic = new TrafficMonitor(prefs, window, main, io, this::say);
@@ -506,7 +506,7 @@ public class MapService extends Service implements MapWindow.Host, HaLink.Host {
     private String handleTrip(String action) {
         switch (action) {
             case "itinerary": return planTrip();
-            case "calendar": return calendar();
+            case "calendar": return prefs.option("calendarOn")?calendar():"Turn on appointment previews in Assistant.";
             case "accept": return acceptAlternative();
             case "reject": dismissAlternative(); return "Keeping your current route.";
             case "traffic": return lastProgress==null?"No active route.":traffic.ahead(lastProgress);

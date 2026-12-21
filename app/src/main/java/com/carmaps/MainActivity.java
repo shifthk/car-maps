@@ -56,7 +56,10 @@ public class MainActivity extends Activity {
     // Colours
     private static final int BG = 0xFF0F1215, RAIL = 0xFF161A1E, CARD = 0xFF1B2026, LINE = 0xFF2A3038;
     private static final int TEXT = 0xFFF2F4F6, DIM = 0xFF9AA4AE, FAINT = 0xFF6C7681;
-    private static final int ACCENT = 0xFF4C9BFF, PRIMARY = 0xFF1A73E8, SECONDARY = 0xFF2B323A;
+    private int ACCENT, PRIMARY;
+    private static final int SECONDARY=0xFF2B323A;
+    private final SettingsFinder finder=new SettingsFinder();
+    private boolean hudAvailable;
     private static final int GOOD = 0xFF34C77B, WARN = 0xFFF2B33D, OFF = 0xFF5A6470;
 
     private static final String[] TABS = {"Driving","Display","Assistant","Vehicle","Advanced"};
@@ -87,6 +90,9 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = new Prefs(this);
+        ACCENT=prefs.accent(true);
+        PRIMARY=prefs.accent(false);
+        hudAvailable=Hud.find(getSystemService(DisplayManager.class),prefs.hudDisplay())!=null;
         Usage.init(this);
         getWindow().getDecorView().setBackgroundColor(BG);
 
@@ -121,6 +127,8 @@ public class MainActivity extends Activity {
             ver.setPadding(dp(12), 0, dp(12), dp(20));
             bar.addView(ver);
         }
+        TextView find=button("Search settings",false,v->finder.show(this,TABS,scroll,this::showTab));
+        bar.addView(find);
         for (int i = 0; i < TABS.length; i++) {
             final int index = i;
             TextView t = text(TABS[i], 17, false);
@@ -202,7 +210,7 @@ public class MainActivity extends Activity {
             t.setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
             GradientDrawable pill = new GradientDrawable();
             pill.setCornerRadius(dp(14));
-            pill.setColor(on ? 0xFF243A57 : 0x00000000);
+            pill.setColor(on ? PRIMARY : 0x00000000);
             t.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), pill, null));
         }
         if (scroll != null) scroll.scrollTo(0, 0);
@@ -252,7 +260,9 @@ public class MainActivity extends Activity {
         padded(button("End active guidance",false,v->toast(MapService.tripCommand("stop"))));
         statusRow("Current trip",()->MapService.tripStatus,s->OFF);
         statusRow("Weather",()->MapService.weatherStatus,s->OFF);
-        padded(button("Preview next appointment",false,v->appointment()));
+        TextView preview=button("Preview next appointment",false,v->appointment());
+        padded(preview);
+        live.add(()->((View)preview.getParent()).setVisibility(prefs.option("calendarOn")?View.VISIBLE:View.GONE));
         padded(button("Set up Car Maps",false,v->setup(0)));
 
         // Permissions still needed, only while some are.
@@ -267,13 +277,14 @@ public class MainActivity extends Activity {
             }
         });
         padded(overlayButton);
-        TextView locationButton = button("Allow location", true, v -> requestPermissions(new String[]{
-                Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION,
-                Manifest.permission.POST_NOTIFICATIONS}, 1));
+        TextView locationButton = button("Allow location", true, v -> {
+            String[] location={Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION};
+            askOnce("location",location,1);
+        });
         padded(locationButton);
         TextView backgroundButton = button("Allow location all the time (needed to start with the car)", true, v -> {
             if (Build.VERSION.SDK_INT >= 29) {
-                requestPermissions(new String[]{Manifest.permission.ACCESS_BACKGROUND_LOCATION}, 2);
+                askOnce("background",new String[]{Manifest.permission.ACCESS_BACKGROUND_LOCATION},2);
             }
         });
         padded(backgroundButton);
@@ -285,8 +296,9 @@ public class MainActivity extends Activity {
                     Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED;
             ((View) overlayButton.getParent()).setVisibility(overlay ? View.GONE : View.VISIBLE);
             ((View) locationButton.getParent()).setVisibility(location ? View.GONE : View.VISIBLE);
-            ((View) backgroundButton.getParent()).setVisibility(location && !background ? View.VISIBLE : View.GONE);
-            boolean any = !overlay || !location || !background;
+            boolean needsBackground=location && !background && prefs.startOnBoot();
+            ((View) backgroundButton.getParent()).setVisibility(needsBackground ? View.VISIBLE : View.GONE);
+            boolean any = !overlay || !location || needsBackground;
             perms.setVisibility(any ? View.VISIBLE : View.GONE);
             permsTitle.setVisibility(any ? View.VISIBLE : View.GONE);
         });
@@ -309,6 +321,17 @@ public class MainActivity extends Activity {
                 : s.contains("signed in") || s.contains("Playing") || s.contains("playing") ? GOOD : WARN);
     }
 
+    private void askOnce(String key,String[] permissions,int code) {
+        if(prefs.option("requested_"+key) && !shouldShowRequestPermissionRationale(permissions[0])) {
+            try {
+                startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName())));
+            } catch(RuntimeException ex){toast("Open Android app permissions for Car Maps");}
+            return;
+        }
+        prefs.option("requested_"+key,true);
+        requestPermissions(permissions,code);
+    }
+
     private void buildClaude() {
         newPage("Assistant");
         pageNote("Your voice assistant, on the floating map's round button. Hold the button to ask, or say "
@@ -316,9 +339,13 @@ public class MainActivity extends Activity {
                 + "finish or stop. It can navigate here in Car Maps, check the car, search the web, play Spotify "
                 + "and control your Home Assistant.");
 
-        section("Calendar and speech");
-        padded(button("Allow calendar access for trip previews",false,v->requestPermissions(new String[]{Manifest.permission.READ_CALENDAR},52)));
+        section("Navigation voice");
+        toggle("Spoken directions", null, prefs.voice(), prefs::setVoice);
+        toggle("Lower music during directions","Uses Android audio focus where supported",!prefs.option("noDuck"),on->prefs.option("noDuck",!on));
+        option("alertSound","Speak speed and camera alerts","Requires spoken directions.");
         choice("Spoken detail",new String[]{"Quiet","Balanced","Detailed"},prefs.number("speech",1),i->prefs.numberSet("speech",i));
+        section("Voice assistant");
+        toggle("Hold map button to speak",null,!prefs.option("noAssistantButton"),on->prefs.option("noAssistantButton",!on));
         statusRow("Claude", this::claudeStatus, s -> s.startsWith("On") ? GOOD
                 : s.startsWith("Not signed") ? OFF : WARN);
         padded(button("Open Claude's settings", true, v ->
@@ -326,25 +353,20 @@ public class MainActivity extends Activity {
         padded(button("Local voice and microphone settings", false, v ->
                 startActivity(new Intent(this, dev.claudedrive.MainActivity.class))));
         rowNote("For local commands without a connection, download and select offline speech recognition. Try “ETA”, “mute directions”, “pause music” or “remember where I parked”.");
-        rowNote("Sign in, the microphone, the voice, \"Hey Claude\", personality, Home Assistant, the WireGuard VPN "
-                + "and Spotify for Claude are all there.");
+        section("Calendar");
+        toggle("Appointment previews","Ask for calendar access only when previewing an appointment",
+                prefs.option("calendarOn"),on->prefs.option("calendarOn",on));
     }
 
     private void buildHomeAssistant() {
         section("Home Assistant");
-        pageNote("Shares where the car is and the trip it's on with your Home Assistant, and takes destinations "
-                + "sent from there: from a dashboard, an automation or Assist. Needs the Car Maps integration "
-                + "in Home Assistant.");
-
-        section(null);
+        rowNote("Connect using the address in assistant settings to share journeys and receive destinations.");
         option("parkingShare","Share saved parking","Send parking time, coordinates and a walking link to your connected Home Assistant");
         option("homeEvents", "Home arrival events", "Report a ten-minute ETA and approach to saved Home. No door is controlled directly.");
         statusRow("Link", () -> HaLink.status, s -> s.startsWith("Connected") ? GOOD
                 : s.equals("Off") ? OFF : WARN);
         toggle("Connect to Home Assistant", "Uses the address and token in Claude's settings", prefs.haLink(),
                 prefs::setHaLink);
-        padded(button("Open Claude's settings", false, v ->
-                startActivity(new Intent(this, dev.claudedrive.LoginActivity.class))));
 
         section("Setting it up");
         rowNote("1. In Home Assistant, open HACS, choose Custom repositories and add "
@@ -377,7 +399,6 @@ public class MainActivity extends Activity {
         option("weather","Weather along the route","Send rounded midpoint and destination coordinates to Open-Meteo every 15 minutes. Current conditions only.");
         option("speedWarn","Speed warnings","Show speed-limit reductions and overspeed alerts where limits are available.");
         option("cameras","Camera and section alerts","Uses imported points only. Check local restrictions before enabling.");
-        option("alertSound","Speak speed and camera alerts","Requires spoken directions.");
 
         section("Map");
         choice("Map colours", new String[]{"Light", "Dark", "Dark from sunset to sunrise",
@@ -386,7 +407,6 @@ public class MainActivity extends Activity {
                 prefs::setHeadingUp);
 
         section("Directions");
-        toggle("Spoken directions", null, prefs.voice(), prefs::setVoice);
         toggle("Avoid tolls", null, prefs.avoidTolls(), prefs::setAvoidTolls);
         toggle("Avoid highways", null, prefs.avoidHighways(), prefs::setAvoidHighways);
 
@@ -420,7 +440,10 @@ public class MainActivity extends Activity {
 
         section("Floating window");
         choice("During guidance",new String[]{"Standard","Compact","Expanded","HUD and voice only","Automatic"},prefs.number("windowMode",0),i->prefs.numberSet("windowMode",i));
-        option("wheel","Use vehicle speed during GPS gaps","Update estimated turn distance for up to ten seconds on supported cars");
+        String[] shared=getPackageManager().getSystemSharedLibraryNames();
+        if(getPackageManager().hasSystemFeature("android.hardware.type.automotive") ||
+                (shared!=null && java.util.Arrays.asList(shared).contains("android.car")))
+            option("wheel","Use vehicle speed during GPS gaps","Estimate turn distance for up to ten seconds");
         option("fixedZoom","Keep manual zoom","When off, zoom follows speed and distance to the next turn");
         option("keepTools","Always show map controls","Otherwise tap the map to reveal them");
         toggle("Start with the car", "Opens the floating map when the car starts (needs location all the time)",
@@ -430,13 +453,12 @@ public class MainActivity extends Activity {
     }
 
     private void buildTraffic() {
-        section("TomTom traffic and usage");
-        pageNote("Without a key, the map, search and routes come from OpenStreetMap, which has no traffic. "
-                + "With a free TomTom key, all three come from TomTom instead: its map with traffic colours, its "
-                + "place search, and routes and arrival times that allow for traffic, re-checked every few "
-                + "minutes while driving.");
-
-        section("Your TomTom key");
+        section("TomTom traffic");
+        toggle("Use TomTom","Turn off to keep the saved key and use standard routing",!prefs.option("noTomTom"),on->{
+            prefs.option("noTomTom",!on);
+            recreate();
+        });
+        if(prefs.option("noTomTom"))return;
         rowNote("Get one at developer.tomtom.com (free account, no card needed) and paste it here. "
                 + "It's kept only on this device.");
         EditText keyBox = field("TomTom API key", prefs.tomtomKey());
@@ -456,7 +478,6 @@ public class MainActivity extends Activity {
         }));
         statusRow("Status", this::trafficStatus, s -> prefs.tomtomKey().isEmpty() ? OFF
                 : s.contains("didn't") || s.contains("couldn't") || s.contains("used up") ? WARN : GOOD);
-
         section("On the map");
         toggle("Show traffic", "Colours along the roads (also the 🚦 button on the map)", prefs.traffic(),
                 prefs::setTraffic);
@@ -474,6 +495,21 @@ public class MainActivity extends Activity {
 
     private void buildHud() {
         newPage("Display");
+        section("Map appearance");
+        choice("Accent colour",new String[]{"Ocean","Jade","Iris","Copper"},prefs.number("accent",0),i->{
+            prefs.numberSet("accent",i);
+            recreate();
+        });
+        choice("Window layout",new String[]{"Floating","Left split","Right split"},prefs.number("dock",0),i->prefs.numberSet("dock",i));
+        slider("Split width",35,75,prefs.number("split",50),"%",v->prefs.numberSet("split",v));
+        slider("Panel opacity",55,100,prefs.number("glass",100),"%",v->prefs.numberSet("glass",v));
+        if(Build.VERSION.SDK_INT>=31 && getWindowManager().isCrossWindowBlurEnabled())
+            option("blur","Blur behind panels","Applies to translucent controls");
+        toggle("Quick destination shortcuts","Home, work, parking and favourites",!prefs.option("noShortcuts"),on->prefs.option("noShortcuts",!on));
+        rowNote("Tap the expand button to fill the screen. Tap it again to restore your layout.");
+        if(!hudAvailable){
+            rowNote("No active HUD detected. You can still arrange the panels below.");
+        }
 
         section("Head-up display");
         toggle("Use the HUD", "Directions and the mini map while following a route", prefs.hud(), prefs::setHud);
@@ -481,9 +517,10 @@ public class MainActivity extends Activity {
         slider("Brightness", 20, 100, prefs.hudOpacity(), "%", prefs::setHudOpacity);
         slider("Mini map opacity", 15, 100, prefs.number("mapAlpha", 100), "%", v -> prefs.numberSet("mapAlpha", v));
         choice("Layout",new String[]{"Navigation","Minimal","Cruise"},prefs.number("layout",prefs.option("minimal")?1:0),i->prefs.numberSet("layout",i));
-        option("autoLight","Adapt to ambient light","Uses the light sensor when available. The brightness slider sets the maximum.");
+        if(getSystemService(android.hardware.SensorManager.class).getDefaultSensor(android.hardware.Sensor.TYPE_LIGHT)!=null)
+            option("autoLight","Adapt to ambient light","Uses the light sensor when available. The brightness slider sets the maximum.");
         option("cruise", "Simplify at cruising speed", "Above 85 km/h when the next turn is over 1.5 km away");
-        padded(button("Show a sample on the HUD for 20 seconds", false, v -> {
+        if(hudAvailable)padded(button("Show a sample on the HUD for 20 seconds", false, v -> {
             if (!MapService.running) {
                 toast("Start the floating map first");
                 return;
@@ -497,13 +534,15 @@ public class MainActivity extends Activity {
             prefs.setHudIdle(i);
             if (hudLayout != null) hudLayout.reload();
         });
-        slider("Empty circle in the middle of the map", 0, 100, prefs.hudHole(), "%", prefs::setHudHole);
-        rowNote("The circle leaves room for the car's speed readout. Now playing needs Spotify set up in Assistant.");
+        section("Factory speedometer");
+        slider("Reserved centre width",30,60,prefs.centreWidth(),"%",value->{
+            prefs.numberSet("centreWidth",value);
+            if(hudLayout!=null)hudLayout.reload();
+        });
+        rowNote("The shaded strip always stays clear, including on the idle map. Check the width while parked.");
 
         section("Panel layout");
-        rowNote("Drag a box to move it, drag its corner square to resize it. The HUD follows while you do, "
-                + "with the arrow and text sized to fit each box. Leave the middle clear for the car's speed "
-                + "readout (the dashed circle).");
+        rowNote("Drag a panel to move it or use the corner to resize. Drag across the centre to swap sides.");
         final HudLayoutView layout = new HudLayoutView(this, prefs, new HudLayoutView.Listener() {
             @Override
             public void onStart() {
@@ -539,7 +578,10 @@ public class MainActivity extends Activity {
             changed();
         }));
 
-        section("If the HUD doesn't show");
+    }
+
+    private void hudDiagnostics(){
+        section("HUD diagnostics");
         statusRow("Status", () -> Hud.status, s -> s.startsWith("Showing") ? GOOD
                 : s.equals("Off") || s.equals("Not started") ? OFF : WARN);
         choice("Kind of window", new String[]{"Second-screen window (as Zeekr Shortcut uses)",
@@ -563,11 +605,13 @@ public class MainActivity extends Activity {
 
     private void buildSpotify() {
         section("Spotify");
-        pageNote("Shows what's playing on your Spotify account, on any device, on the HUD while no route is "
-                + "being followed (choose Now playing on Spotify in Display). Car Maps and "
-                + "Claude Drive share one Spotify sign-in: sign in to either app and the other uses it.");
-
-        section("Account");
+        toggle("Spotify on the map and HUD","Keep your sign-in when disabled",!prefs.option("noSpotify"),enabled->{
+            prefs.option("noSpotify",!enabled);
+            recreate();
+        });
+        if(prefs.option("noSpotify"))return;
+        option("miniPlayer","Spotify mini-player","Album artwork and controls appear in map windows at least 430 dp tall. Uses the active Spotify device.");
+        rowNote("The map, idle HUD and assistant share one Spotify sign-in.");
         statusRow("Status", this::spotifyStatus, s -> s.equals("not set up") || s.equals("Signed out") ? OFF
                 : s.contains("signed in") || s.contains("Playing") || s.contains("playing") ? GOOD : WARN);
         if (Spotify.oldSignIn(prefs)) {
@@ -632,7 +676,7 @@ public class MainActivity extends Activity {
 
     private void appointment() {
         if(checkSelfPermission(Manifest.permission.READ_CALENDAR)!=PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.READ_CALENDAR},52);
+            askOnce("calendar",new String[]{Manifest.permission.READ_CALENDAR},52);
             return;
         }
         new android.app.AlertDialog.Builder(this).setMessage("Search for the next calendar address using the selected routing provider?")
@@ -744,8 +788,10 @@ public class MainActivity extends Activity {
         slider("Tile cache",50,1000,prefs.number("diskMB",150)," MB",v->prefs.numberSet("diskMB",v));
         section("Connectivity");
         padded(button("WireGuard settings",false,v->startActivity(new Intent(this,dev.claudedrive.MainActivity.class).putExtra("vpn",true))));
+        hudDiagnostics();
         diagnostics();
         padded(button("Export diagnostics",false,v->saveFile(62,"car-maps-diagnostics.txt")));
+        section("Backup and updates");
         padded(button("Back up settings",false,v->saveFile(63,"car-maps-settings.json")));
         padded(button("Restore settings",false,v->openFile(64)));
         rowNote("Backups contain display, navigation and energy preferences. Accounts, locations, automation permissions and credentials are excluded.");
@@ -860,6 +906,21 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         if (title == null) lp.topMargin = dp(10);
         page.addView(card, lp);
+        if(title!=null && !title.equals("Needs your permission")){
+            TextView heading=(TextView)page.getChildAt(page.getChildCount()-2);
+            String name=heading.getText().toString();
+            card.setTag(heading);
+            heading.setOnClickListener(v->{
+                boolean expand=card.getVisibility()==View.GONE;
+                card.setVisibility(expand?View.VISIBLE:View.GONE);
+                heading.setText(name+(expand?"  −":"  +"));
+            });
+            heading.setText(name+"  −");
+            finder.add(title,pages.size()-1,heading,card);
+            if(title.contains("diagnostics") || title.equals("Diagnostics") || title.startsWith("Setting")
+                    || title.startsWith("Screens") || title.equals("This month's requests")
+                    || title.equals("Panel layout") || title.equals("Charger filters"))heading.performClick();
+        }
         root = card;
         return card;
     }
@@ -1013,6 +1074,7 @@ public class MainActivity extends Activity {
         f.addView(b, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(f);
+        if(b.length()>0)finder.add(b.getText().toString(),pages.size()-1,f,root);
     }
 
     private EditText field(String hint, String value) {
@@ -1036,6 +1098,7 @@ public class MainActivity extends Activity {
         f.setPadding(dp(16), dp(6), dp(16), dp(4));
         f.addView(e, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)));
         root.addView(f);
+        finder.add(hint,pages.size()-1,f,root);
         return e;
     }
 
@@ -1065,6 +1128,7 @@ public class MainActivity extends Activity {
         r.setOnClickListener(v -> s.toggle());
         r.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22FFFFFF), null,
                 new android.graphics.drawable.ColorDrawable(0xFFFFFFFF)));
+        finder.add(label,pages.size()-1,r,root);
         row(r);
     }
 
@@ -1108,11 +1172,12 @@ public class MainActivity extends Activity {
         r.addView(sp, slp);
         r.post(() -> {
             int max = Math.round(r.getWidth() * 0.58f);
-            if (sp.getWidth() > max) {
+            if (max>0 && sp.getWidth() > max) {
                 slp.width = max;
                 sp.setLayoutParams(slp);
             }
         });
+        finder.add(label,pages.size()-1,r,root);
         row(r);
     }
 
@@ -1148,6 +1213,7 @@ public class MainActivity extends Activity {
             }
         });
         r.addView(bar);
+        finder.add(label,pages.size()-1,r,root);
         row(r);
     }
 

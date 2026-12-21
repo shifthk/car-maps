@@ -10,11 +10,11 @@ final class Prefs {
     private final SharedPreferences p;
 
     private static final String[] SWITCHES={"avoidTolls","avoidHighways","headingUp","voice","hud","hudMiniMap",
-        "cruise","autoLight","fixedZoom","keepTools","ev","traffic","incidents","speedWarn","alertSound"};
+        "cruise","autoLight","fixedZoom","keepTools","ev","traffic","incidents","speedWarn","alertSound","miniPlayer","noDuck","blur","noShortcuts","noAssistantButton"};
     private static final String[] NUMBERS={"layout","speech","windowMode","theme","mapAlpha","hudOpacity","hudHole",
-        "departure","capacity","usage","reserve","cents","saving","diskMB","target","maxPrice","minPower"};
-    private static final int[] MIN={0,0,0,0,15,20,0,0,20,8,5,0,1,50,40,0,0};
-    private static final int[] MAX={2,2,4,3,100,100,100,100,160,45,40,150,15,1000,100,150,350};
+        "departure","capacity","usage","reserve","cents","saving","diskMB","target","maxPrice","minPower","centreWidth","dock","split","accent","glass"};
+    private static final int[] MIN={0,0,0,0,15,20,0,0,20,8,5,0,1,50,40,0,0,30,0,35,0,55};
+    private static final int[] MAX={2,2,4,3,100,100,100,100,160,45,40,150,15,1000,100,150,350,60,3,75,3,100};
     org.json.JSONObject backup() throws org.json.JSONException {
         org.json.JSONObject out=new org.json.JSONObject().put("carMaps",1);
         for(String key:SWITCHES) if(p.contains(key))out.put(key,option(key));
@@ -146,7 +146,7 @@ final class Prefs {
     }
 
     /** The user's own TomTom API key; empty for none (then there is no traffic anywhere in the app). */
-    String tomtomKey() { return p.getString("tomtomKey", ""); }
+    String tomtomKey() { return option("noTomTom")?"":p.getString("tomtomKey", ""); }
     void setTomtomKey(String v) { p.edit().putString("tomtomKey", v == null ? "" : v.trim()).apply(); }
 
     /** Traffic colours on the map (needs the key). */
@@ -247,6 +247,10 @@ final class Prefs {
     private static final String[] BOX_KEYS = {"hudBoxInfo", "hudBoxMap", "hudBoxCard", "hudBoxClock"};
 
     int[] hudBox(int which) {
+        return Dashboard.fit(rawBox(which), centreWidth(), which==MINIMAP || which==CLOCK);
+    }
+
+    private int[] rawBox(int which) {
         String v = p.getString(BOX_KEYS[which], null);
         if (v != null) {
             try {
@@ -323,7 +327,7 @@ final class Prefs {
     }
 
     /** Now playing is on the HUD while no route is being followed. */
-    boolean hudMusic() { int i = hudIdle(); return i == IDLE_MUSIC || i == IDLE_BOTH; }
+    boolean hudMusic() { int i = hudIdle(); return !option("noSpotify") && (i == IDLE_MUSIC || i == IDLE_BOTH); }
 
     /** The time and date are on the HUD while no route is being followed. */
     boolean hudClock() { int i = hudIdle(); return i == IDLE_CLOCK || i == IDLE_BOTH; }
@@ -354,9 +358,8 @@ final class Prefs {
                 .remove("spotifyVerifier").remove("spotifyScope").apply();
     }
 
-    /** Diameter of the empty circle in the middle of that map, as a percentage of the HUD's height. */
-    int hudHole() { return p.getInt("hudHole", 70); }
-    void setHudHole(int v) { p.edit().putInt("hudHole", v).apply(); }
+    int centreWidth() { return Math.max(30,Math.min(60,number("centreWidth",30))); }
+    int accent(boolean bright) { return Dashboard.accent(number("accent",0),bright); }
 
     int hudOpacity() { return p.getInt("hudOpacity", 100); }
     void setHudOpacity(int v) { p.edit().putInt("hudOpacity", v).apply(); }

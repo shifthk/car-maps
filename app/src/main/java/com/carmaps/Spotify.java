@@ -321,6 +321,28 @@ final class Spotify {
     }
 
     /** The album picture. Network work. */
+    static boolean playback(Context context,Prefs prefs,String command) {
+        HttpURLConnection connection=null;
+        try {
+            String access=signedIn(prefs)?token(prefs,false):borrow(context);
+            if(access==null) return false;
+            connection=(HttpURLConnection)new URL("https://api.spotify.com/v1/me/player/"+command).openConnection();
+            connection.setRequestMethod(command.equals("next") || command.equals("previous")?"POST":"PUT");
+            connection.setInstanceFollowRedirects(false);
+            connection.setConnectTimeout(5000);
+            connection.setReadTimeout(6000);
+            connection.setRequestProperty("Authorization","Bearer "+access);
+            connection.setDoOutput(true);
+            connection.setFixedLengthStreamingMode(0);
+            connection.getOutputStream().close();
+            return connection.getResponseCode()/100==2;
+        } catch(Exception ignored) {
+            return false;
+        } finally {
+            if(connection!=null) connection.disconnect();
+        }
+    }
+
     static Bitmap art(String url) {
         HttpURLConnection c = null;
         try {

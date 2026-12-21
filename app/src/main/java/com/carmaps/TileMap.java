@@ -43,6 +43,12 @@ import java.util.concurrent.Executors;
  * and the attribution is always shown.</p>
  */
 final class TileMap extends View {
+    private int accentDark=Dashboard.accent(0,false), accentLight=Dashboard.accent(0,true);
+    void setAccent(int darkColour,int brightColour) {
+        accentDark=darkColour;
+        accentLight=brightColour;
+        invalidate();
+    }
 
     interface Listener {
         /** The user dragged or zoomed the map themselves. */
@@ -707,7 +713,7 @@ final class TileMap extends View {
         if (ox != null) {
             for (int k = 0; k < ox.length; k++) drawLine(c, ox[k], oy[k], world, 0xFF5E6873, 0xFFAEB7C0);
         }
-        drawLine(c, routeX, routeY, world, 0xFF0B3D91, 0xFF4C9BFF);
+        drawLine(c, routeX, routeY, world, accentDark, accentLight);
         drawIncidents(c, world);
         if (havePin) {
             float px = (float) ((pinX - cx) * world + ax), py = (float) ((pinY - cy) * world + ay);
@@ -984,7 +990,7 @@ final class TileMap extends View {
         path.lineTo(x - s * 0.95f, y + s);
         path.close();
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(0xFF1A73E8);
+        paint.setColor(accentDark);
         c.drawPath(path, paint);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeJoin(Paint.Join.ROUND);

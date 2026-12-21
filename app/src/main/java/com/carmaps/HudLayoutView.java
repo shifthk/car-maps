@@ -101,16 +101,14 @@ final class HudLayoutView extends View {
         paint.setColor(0xFF000000);
         c.drawRect(hud, paint);
 
-        // Where the empty circle of the map around the car goes: roughly where the car's speed readout is.
-        float radius = hud.height() * prefs.hudHole() / 200f;
-        if (radius > 0) {
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(1.5f * density);
-            paint.setColor(0xFF5A6470);
-            paint.setPathEffect(new DashPathEffect(new float[]{6 * density, 5 * density}, 0));
-            c.drawCircle(hud.centerX(), hud.centerY(), radius, paint);
-            paint.setPathEffect(null);
-        }
+        float side = hud.width()*Dashboard.side(prefs.centreWidth())/1000f;
+        paint.setColor(0xFF28303C);
+        c.drawRect(side,0,hud.width()-side,hud.height(),paint);
+        paint.setColor(0xFFD5E0EA);
+        paint.setTextAlign(Paint.Align.CENTER);
+        paint.setTextSize(Math.min(14*density,hud.width()/36));
+        c.drawText("Factory speed",hud.centerX(),hud.centerY()+paint.getTextSize()/3,paint);
+        paint.setTextAlign(Paint.Align.LEFT);
 
         boolean mapOn = prefs.hudMap();
         for (int i : shown) {
@@ -185,7 +183,7 @@ final class HudLayoutView extends View {
                     b[0] = Math.max(0, Math.min(1000 - b[2], b[0] + dx));
                     b[1] = Math.max(0, Math.min(1000 - b[3], b[1] + dy));
                 }
-                boxes[dragging] = b;
+                boxes[dragging] = Dashboard.fit(b,prefs.centreWidth(),startBox[0]>=500);
                 invalidate();
                 long now = System.currentTimeMillis();
                 if (now - lastSent > 80) save(now);

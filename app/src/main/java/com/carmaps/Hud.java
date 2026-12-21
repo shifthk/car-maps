@@ -77,6 +77,7 @@ final class Hud {
     static volatile String status = "Not started";
 
     /** What Spotify says is playing, for the now playing card; read every few seconds while it shows. */
+    private final MapWindow mapWindow;
     private Spotify.Track track;
     private android.graphics.Bitmap art;
     private String artFor;
@@ -86,7 +87,7 @@ final class Hud {
     private final Runnable poll = new Runnable() {
         @Override
         public void run() {
-            if (!polling) return;
+            if (!polling || net==null) return;
             final java.util.concurrent.ExecutorService pool = net;
             if (pool == null) return;
             pool.execute(() -> {
@@ -97,6 +98,7 @@ final class Hud {
                 if (newArt) pic = Spotify.art(want);
                 final android.graphics.Bitmap gotArt = pic;
                 main.post(() -> {
+                    if (!polling || net!=pool) return;
                     track = t;
                     if (want == null) {
                         art = null;
@@ -105,10 +107,11 @@ final class Hud {
                         art = gotArt;
                         artFor = gotArt != null ? want : null;
                     }
+                    mapWindow.nowPlaying(track,art);
                     if (panel != null) panel.onIdle();
+                    main.postDelayed(this, POLL_MS);
                 });
             });
-            main.postDelayed(this, POLL_MS);
         }
     };
     /** Moves the progress bar and the clock on between reads. */
@@ -145,7 +148,9 @@ final class Hud {
         }
     };
 
-    Hud(Context context, Prefs prefs) {
+    Hud(Context context, Prefs prefs, MapWindow mapWindow) {
+        this.mapWindow=mapWindow;
+        mapWindow.playerChanged=this::updatePolling;
         this.context = context;
         this.prefs = prefs;
         this.dm = context.getSystemService(DisplayManager.class);
@@ -269,8 +274,8 @@ final class Hud {
             text = p.text;
             footer = Geo.clock(p.eta) + "  ·  " + Geo.duration(p.remainSec) + "  ·  " + Geo.distance(p.remainDist);
             if (!p.following.isEmpty()) footer = "Then " + p.following;
-            else if (p.speedKmh >= 0 && p.speedLimit > 0) {
-                footer = p.speedKmh + " / " + p.speedLimit + " km/h  ·  " + Geo.clock(p.eta);
+            else if (p.speedLimit > 0) {
+                footer = "Limit " + p.speedLimit + " km/h  ·  " + Geo.clock(p.eta);
             }
         }
         if (was != navigating) evaluate();
@@ -343,13 +348,20 @@ final class Hud {
 
     /** Asks Spotify what's playing only while the card is up. */
     private void updatePolling() {
-        boolean want = showing() && idleCard() && prefs.hudMusic();
+        boolean want = (showing() && idleCard() && prefs.hudMusic()) || mapWindow.wantsPlayer();
         if (want == polling) return;
         polling = want;
         main.removeCallbacks(poll);
         if (want) {
             if (net == null) net = java.util.concurrent.Executors.newSingleThreadExecutor();
             main.post(poll);
+        } else {
+            if(net!=null) net.shutdownNow();
+            net=null;
+            track=null;
+            art=null;
+            artFor=null;
+            mapWindow.nowPlaying(null,null);
         }
     }
 
@@ -542,7 +554,7 @@ final class Hud {
     /**
      * Fills the HUD (transparent). While following a route: the directions on the left, the mini
      * map on the right, and an empty gap between them. Otherwise: a map of the roads around the car
-     * across the whole HUD, with an empty circle in the middle. The gap and the circle are left clear
+     * across the HUD, with a protected strip through every layer
      * for what the car itself shows in the middle of the HUD (its speed readout).
      */
     private final class Panel extends ViewGroup {
@@ -551,7 +563,6 @@ final class Hud {
         private final FrameLayout mapBox;
         private final LineView line;
         private final TileMap around;
-        private final Path hole = new Path();
 
         Panel(Context c) {
             super(c);
@@ -591,6 +602,7 @@ final class Hud {
         void applyPrefs() {
             applyAlpha();
             mapBox.setAlpha(prefs.number("mapAlpha", 100) / 100f);
+            around.setAccent(prefs.accent(false),prefs.accent(true));
             applyMapSource();
             boolean whole = surround(), card = idleCard();
             around.setVisibility(whole ? VISIBLE : GONE);
@@ -661,20 +673,15 @@ final class Hud {
             mapBox.layout(p[3], p[4], p[3] + Math.max(1, p[5]), p[4] + Math.max(1, p[7]));
         }
 
-        /** Leaves the circle in the middle of the map around the car undrawn, so nothing there lights up. */
+        // Protect the factory speedometer even during previews, animations and layout changes.
         @Override
-        protected boolean drawChild(Canvas canvas, View child, long drawingTime) {
-            if (child != around) return super.drawChild(canvas, child, drawingTime);
-            float radius = getHeight() * prefs.hudHole() / 200f;
-            if (radius <= 0) return super.drawChild(canvas, child, drawingTime);
-            hole.rewind();
-            hole.addCircle(getWidth() / 2f, getHeight() / 2f, radius, Path.Direction.CW);
-            int save = canvas.save();
-            if (Build.VERSION.SDK_INT >= 26) canvas.clipOutPath(hole);
-            else canvas.clipPath(hole, android.graphics.Region.Op.DIFFERENCE);
-            boolean more = super.drawChild(canvas, child, drawingTime);
-            canvas.restoreToCount(save);
-            return more;
+        protected void dispatchDraw(Canvas canvas) {
+            int side = getWidth()*Dashboard.side(prefs.centreWidth())/1000;
+            int save=canvas.save();
+            try {
+                canvas.clipOutRect(side,0,getWidth()-side,getHeight());
+                super.dispatchDraw(canvas);
+            } finally { canvas.restoreToCount(save); }
         }
 
         /**
@@ -748,10 +755,10 @@ final class Hud {
             Nav.LaneSpot spot = live ? p.lanes : null;
             boolean simple = simpleLayout(p);
             boolean close = live && p.distToManeuver < 150;
-            shape.setColor(close ? 0xFFFFBE52 : 0xFF35E0FF);
+            shape.setColor(close ? 0xFFFFBE52 : prefs.accent(true));
             if (simple && live) {
                 boolean cruise = prefs.number("layout",0)==2 || (p.cruise && prefs.option("cruise"));
-                String speed = p.speedKmh<0?"":p.speedKmh+(p.speedLimit>0?" / "+p.speedLimit:"")+" km/h";
+                String speed = p.speedLimit>0?"Limit "+p.speedLimit+" km/h":"";
                 f = cruise ? Geo.clock(p.eta)+"  "+p.energy+"  "+speed : speed;
             }
             if (live && !p.alert.isEmpty()) f=p.alert;
@@ -938,7 +945,7 @@ final class Hud {
             paint.setStrokeCap(Paint.Cap.ROUND);
             paint.setStrokeJoin(Paint.Join.ROUND);
             paint.setStrokeWidth(Math.min(w, h) * 0.045f);
-            paint.setColor(0xFF35E0FF);
+            paint.setColor(prefs.accent(true));
             c.drawPath(path, paint);
 
             drawCar(c, Math.min(w, h), cx, cy);
@@ -954,7 +961,7 @@ final class Hud {
             paint.setStrokeCap(Paint.Cap.ROUND);
             paint.setStrokeJoin(Paint.Join.ROUND);
             paint.setStrokeWidth(Math.min(w, h) * 0.045f);
-            paint.setColor(0xFF35E0FF);
+            paint.setColor(prefs.accent(true));
             c.drawPath(path, paint);
             drawCar(c, Math.min(w, h), cx, cy);
         }
